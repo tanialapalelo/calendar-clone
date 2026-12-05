@@ -2,7 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { allowedOrigins, intFromEnv } from './common/config/urls';
+import { allowedOrigins, trustProxyHops } from './common/config/urls';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { originCheck } from './common/security/origin-check.middleware';
 
@@ -14,7 +14,7 @@ export function configureApp(app: NestExpressApplication): void {
   // nginx is the one proxy in front, and it sets X-Forwarded-For to the real
   // visitor address, so trust exactly one hop. That makes req.ip the visitor
   // (not the proxy), which the per-IP rate limits depend on.
-  app.set('trust proxy', intFromEnv('TRUST_PROXY_HOPS', 1));
+  app.set('trust proxy', trustProxyHops());
   app.disable('x-powered-by');
 
   // The API only returns JSON: it needs no scripts, frames or subresources.

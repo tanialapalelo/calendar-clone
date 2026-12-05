@@ -76,6 +76,21 @@ export class RemindersService implements BeforeApplicationShutdown {
       return;
     }
 
+    const tally = { sent: 0, failed: 0 };
+    try {
+      await this.sendDue(now, tally);
+    } finally {
+      // Counts only: never an address, a title or an event id.
+      if (tally.sent + tally.failed > 0) {
+        this.logger.log(`reminders: sent=${tally.sent} failed=${tally.failed}`);
+      }
+    }
+  }
+
+  private async sendDue(
+    now: Date,
+    tally: { sent: number; failed: number },
+  ): Promise<void> {
     const where: Prisma.EventWhereInput = {
       recurrenceRule: null,
       startAt: { gte: now, lte: new Date(now.getTime() + LOOKAHEAD_MS) },
@@ -102,7 +117,9 @@ export class RemindersService implements BeforeApplicationShutdown {
         }
         for (const item of computeDueReminders(event, now)) {
           if (!this.mailer.hasCapacity()) return;
-          await this.sendOne(event, item);
+          const outcome = await this.sendOne(event, item);
+          if (outcome === 'sent') tally.sent += 1;
+          if (outcome === 'failed') tally.failed += 1;
         }
       }
 
@@ -114,7 +131,7 @@ export class RemindersService implements BeforeApplicationShutdown {
   private async sendOne(
     event: ReminderCandidateEvent,
     item: NotificationItem,
-  ): Promise<void> {
+  ): Promise<'sent' | 'failed' | 'skipped'> {
     // Claim the delivery slot first: the unique constraint on
     // (eventId, notificationId) makes this safe if a tick somehow overlaps
     // with another, and it lets us tell "already sent" apart from "new".
@@ -127,12 +144,12 @@ export class RemindersService implements BeforeApplicationShutdown {
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === 'P2002'
       ) {
-        return; // already sent (or claimed by a concurrent tick)
+        return 'skipped'; // already sent (or claimed by a concurrent tick)
       }
       this.logger.error(
         `Failed to claim a reminder delivery: ${err instanceof Error ? err.name : 'unknown'}`,
       );
-      return;
+      return 'failed';
     }
 
     let sent = false;
@@ -153,6 +170,8 @@ export class RemindersService implements BeforeApplicationShutdown {
       await this.prisma.eventReminderDelivery.deleteMany({
         where: { eventId: event.id, notificationId: item.id },
       });
+      return 'failed';
     }
+    return 'sent';
   }
 }

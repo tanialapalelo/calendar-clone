@@ -6,3 +6,9 @@ onlyBuiltDependencies:
   - '@prisma/client'
   - esbuild
   - prisma
+
+# Security fixes for transitive dependencies of the Prisma CLI (which pins older
+# versions). Both are only used while the CLI loads its own configuration.
+overrides:
+  'effect@<3.22.1': 3.22.6
+  'deepmerge-ts@<8': 8.0.2

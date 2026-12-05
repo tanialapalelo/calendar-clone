@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { RemindersService } from './reminders.service';
@@ -68,6 +69,37 @@ describe('RemindersService', () => {
     }).compile();
 
     service = moduleRef.get(RemindersService);
+  });
+
+  describe('tick summary log', () => {
+    it('reports how many reminders were sent, without any address', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      await service.tick(now);
+      expect(log).toHaveBeenCalledWith('reminders: sent=1 failed=0');
+      const logged = JSON.stringify(log.mock.calls);
+      expect(logged).not.toContain('owner@example.com');
+      log.mockRestore();
+    });
+
+    it('counts a failed send, so an outage is visible in the logs', async () => {
+      mailer.sendReminder.mockResolvedValue(false);
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      await service.tick(now);
+      expect(log).toHaveBeenCalledWith('reminders: sent=0 failed=1');
+      log.mockRestore();
+    });
+
+    it('stays quiet when nothing was due', async () => {
+      prisma.event.findMany.mockResolvedValue([]);
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      await service.tick(now);
+      // Nest also flushes its own start-up lines through Logger.log; only ours count.
+      const ours = log.mock.calls.filter(([m]) =>
+        String(m).startsWith('reminders:'),
+      );
+      expect(ours).toEqual([]);
+      log.mockRestore();
+    });
   });
 
   it('sends the due reminder and records delivery', async () => {
