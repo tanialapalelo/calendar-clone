@@ -16,10 +16,11 @@ A portfolio project: a Google Calendar–inspired app built as a TypeScript mono
 |---|---|
 | Frontend | Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 |
 | Backend | NestJS 11 + Prisma ORM |
-| Database | PostgreSQL 16 |
-| Auth | Google OAuth 2.0 + HttpOnly cookie (JWT) |
+| Database | PostgreSQL (16 for local development, 17 in production) |
+| Auth | Google OAuth 2.0 and throwaway demo accounts, HttpOnly cookie (JWT) |
 | Tests | Vitest + React Testing Library (web) · Jest + Supertest (api) |
 | Monorepo | Turborepo + pnpm workspaces |
+| Deployment | Docker Compose + nginx on a VPS (see `docs/runbooks/`) |
 | CI/CD | GitHub Actions + CodeQL + Dependabot |
 
 ---
@@ -130,21 +131,19 @@ docker exec -it calendar-clone-postgres \
 
 > Do not commit `.env` files. Only commit `.env.*.example` files.
 
-**`apps/api/.env`** (local dev):
+**`apps/api/.env`** (local dev): copy `apps/api/.env.example` and edit it. The minimum is:
 
 ```env
 PORT=3001
 WEB_ORIGIN=http://localhost:3000
+FRONTEND_URL=http://localhost:3000
 
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/calendar_clone?schema=public
 
 JWT_SECRET=replace-with-a-long-random-string
-COOKIE_NAME=access_token
-
-GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=your-client-secret
-GOOGLE_REDIRECT_URI=http://localhost:3001/v1/auth/google/callback
 ```
+
+Google sign-in is optional locally (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`): the demo account works without it. Email is optional too: with no `BREVO_API_KEY` the API logs instead of sending. Every setting is explained in the example file.
 
 Generate a secure `JWT_SECRET`:
 
@@ -160,11 +159,7 @@ JWT_SECRET=test-secret
 COOKIE_NAME=access_token
 ```
 
-**`apps/web/.env.local`** (local dev):
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:3001
-```
+**`apps/web`** needs no environment file in development: the browser calls the API on the same origin under `/v1`, and Next.js forwards those calls to `http://localhost:3001`. To point it elsewhere set `API_INTERNAL_URL` when starting it.
 
 ### 4. Run Prisma migrations + seed
 
@@ -182,8 +177,7 @@ pnpm dev
 
 - Web → http://localhost:3000
 - API → http://localhost:3001
-- API health → `GET /v1/health` · DB health → `GET /v1/db-health`
-- API docs (dev only) → http://localhost:3001/v1/docs
+- API liveness → `GET /v1/health` · readiness (checks the database) → `GET /v1/health/ready`
 
 ---
 
@@ -191,17 +185,28 @@ pnpm dev
 
 ### Flow
 
-1. User clicks "Sign in with Google" → browser navigates to `GET /v1/auth/google/start`
+1. User clicks "Continue with Google": the browser navigates to `GET /v1/auth/google/start`
 2. API mints a CSRF `state`, stores it in a path-scoped HttpOnly cookie, redirects to Google's consent screen
-3. Google redirects to `GET /v1/auth/google/callback?code=…&state=…`
-4. API verifies the cookie matches the `state`, exchanges the code, verifies the ID token, upserts the user, sets the **HttpOnly JWT cookie**
-5. API redirects back to the web app (`WEB_ORIGIN`)
+3. Google redirects to `GET /v1/auth/google/callback?code=...&state=...`
+4. API verifies the cookie matches the `state`, exchanges the code, verifies the ID token, upserts the user, sets the **HttpOnly session cookie**
+5. API redirects to the web app. No token ever appears in a URL.
+
+The web app and the API share one origin (nginx sends `/v1/*` to the API), so the cookie is first-party: `HttpOnly`, `Secure`, `SameSite=Lax`, host-only, and named `__Host-calendar-session` in production.
+
+### Demo accounts
+
+"Try demo account" creates a private throwaway account with sample events, so visitors can try the app without signing in. Demo accounts are deleted every night and hourly once they are older than `DEMO_MAX_AGE_HOURS`, cannot send invitations, and never receive email. Creating them is limited per IP and across all visitors.
+
+### Account deletion
+
+A signed-in user can delete their account from the account menu (type `DELETE` to confirm). It removes their calendars, events and invitations, and ends their session at once.
 
 ### Why HttpOnly cookies?
 
-- Tokens are not accessible to JavaScript — eliminates XSS token theft
-- Browser sends the cookie automatically on every API request
-- `JwtCookieGuard` validates the JWT and sets `req.user` on every protected route
+- Tokens are not accessible to JavaScript, which removes XSS token theft
+- The browser sends the cookie automatically on every API request
+- `JwtCookieGuard` verifies the token (HS256 only), checks the user still exists, and sets `req.user` on every protected route
+- Mutating requests from another origin are refused (Origin and `Sec-Fetch-Site` check), which is the CSRF defence
 
 ### Endpoints
 
@@ -209,8 +214,10 @@ pnpm dev
 |---|---|---|---|
 | `GET` | `/v1/auth/google/start` | No | Mint CSRF state, redirect to Google |
 | `GET` | `/v1/auth/google/callback` | No | Verify state, set cookie |
+| `POST` | `/v1/auth/demo` | No | Create a throwaway demo account and sign in |
 | `GET` | `/v1/auth/me` | Required | Return current user |
 | `POST` | `/v1/auth/logout` | No | Clear cookie |
+| `DELETE` | `/v1/auth/account` | Required | Delete the account and its data (body `{"confirm":"DELETE"}`) |
 
 ---
 
@@ -282,6 +289,15 @@ pnpm -C apps/api test:cov        # coverage
 
 E2E tests sign JWTs with `JWT_SECRET` from `.env.test` and send them as cookies via supertest, exercising the real `JwtCookieGuard`.
 
+### Deployment scripts
+
+The deploy, backup, restore and nginx pieces have their own tests. They need docker: the restore test runs against a real Postgres, the nginx test against a real nginx 1.24.
+
+```bash
+scripts/tests/run.sh
+shellcheck -x -P SCRIPTDIR scripts/*.sh scripts/tests/*.sh
+```
+
 ### Continuous Integration
 
 Every PR runs:
@@ -289,6 +305,8 @@ Every PR runs:
 - TypeScript strict typecheck (both apps)
 - Vitest (web) + Jest (api unit + e2e against an ephemeral Postgres service)
 - Production builds (`next build`, `nest build`)
+- Both production Docker images build, and `compose.prod.yml` validates
+- `shellcheck` and the deployment script tests
 - CodeQL security analysis (`security-extended` queries)
 
 CI status is required to pass before merging to `main`.
@@ -313,18 +331,15 @@ CI status is required to pass before merging to `main`.
 
 ## Production deployment
 
-### Docker Compose (all-in-one)
+Production is self-hosted: Docker Compose on a VPS, nginx in front, Cloudflare in front of nginx, nightly backups to R2. Everything is in the repository and written as copy-paste steps in [`docs/runbooks/`](docs/runbooks/README.md):
 
-```bash
-cp apps/api/.env.example .env.prod
-# Fill in JWT_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, etc.
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
-```
+- [First-time server setup](docs/runbooks/server-setup.md), [DNS and Cloudflare](docs/runbooks/dns-cloudflare.md), [Google and Brevo](docs/runbooks/integrations.md)
+- [Deploy](docs/runbooks/deploy.md) and [roll back](docs/runbooks/rollback.md)
+- [Backups](docs/runbooks/backup.md) and [restore](docs/runbooks/restore.md)
 
-Services:
-- `db` — PostgreSQL 16
-- `api` — NestJS API on port 3001
-- `web` — Next.js on port 3000
+The pieces: `compose.prod.yml` (db, one-shot migrate, api, web), `apps/api/Dockerfile` and `apps/web/Dockerfile` (non-root, pinned base image), `.env.production.example` (every setting, no values), `deploy/nginx/calendar.conf.example`, and the scripts in `scripts/`. [`DEPLOYMENT.md`](DEPLOYMENT.md) has the overview and the list of known residual risks.
+
+To try the production stack on your own machine, see the end of `DEPLOYMENT.md`.
 
 ---
 

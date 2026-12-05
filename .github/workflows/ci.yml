@@ -31,7 +31,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -48,10 +48,6 @@ jobs:
     env:
       # API test DB — matches the .env.test.example shape.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/calendar_clone_test?schema=public
-      # prisma.schema requires DIRECT_URL (directUrl = env("DIRECT_URL")).
-      # `env` context is NOT available inside a job-level `env` block, so the
-      # value cannot reference DATABASE_URL — it must be an explicit literal.
-      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/calendar_clone_test?schema=public
       JWT_SECRET: test-secret-for-ci-do-not-use-in-prod
       COOKIE_NAME: access_token
       # Turbo telemetry off in CI — privacy + faster startup
@@ -129,8 +125,61 @@ jobs:
 
       - name: Build (web)
         run: pnpm -C apps/web build
-        env:
-          NEXT_PUBLIC_API_URL: http://localhost:3001
 
       - name: Build (api)
         run: pnpm -C apps/api build
+
+  # The production images must build, and the production compose file must be valid.
+  # (Nothing is pushed anywhere.)
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate compose.prod.yml
+        run: docker compose --env-file .env.production.example -f compose.prod.yml config --quiet
+
+      - name: Build api image
+        run: docker build -f apps/api/Dockerfile -t calendar-api:ci .
+
+      - name: Build web image
+        run: docker build -f apps/web/Dockerfile -t calendar-web:ci .
+
+      - name: The images run as a non-root user
+        run: |
+          test "$(docker run --rm --entrypoint id calendar-api:ci -u)" != 0
+          test "$(docker run --rm --entrypoint id calendar-web:ci -u)" != 0
+
+  # Deployment scripts: static analysis, then tests (the restore test uses a real
+  # Postgres container and the nginx test a real nginx 1.24 container).
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: shellcheck -x -P SCRIPTDIR scripts/*.sh scripts/tests/*.sh
+
+      - name: Script tests
+        run: scripts/tests/run.sh
+
+  # Known vulnerabilities in production dependencies. Kept as its own job so a
+  # newly published advisory is visible without blocking unrelated changes.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.17.1
+
+      - name: Audit production dependencies (high and critical)
+        run: pnpm audit --prod --audit-level=high
