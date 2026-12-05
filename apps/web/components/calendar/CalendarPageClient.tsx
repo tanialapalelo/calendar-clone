@@ -139,7 +139,8 @@ export default function CalendarPageClient() {
       }
       // importEvents creates all events then does a single refresh — no per-event skeleton flash
       const failed = await importEvents(imported);
-      if (failed > 0) showToast(`${failed} of ${imported.length} event(s) failed to import`, 'error');
+      if (failed > 0)
+        showToast(`${failed} of ${imported.length} event(s) failed to import`, 'error');
       else showToast(`Imported ${imported.length} event(s)`, 'success');
     } catch (err) {
       console.error('[handleImportCalendar]', err);
@@ -192,16 +193,27 @@ export default function CalendarPageClient() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-1/2 z-[90] -translate-x-1/2 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 shadow-lg dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200"
+          className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 shadow-lg dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200"
         >
           <svg
-            className="h-4 w-4 animate-spin shrink-0"
+            className="h-4 w-4 shrink-0 animate-spin"
             viewBox="0 0 24 24"
             fill="none"
             aria-hidden="true"
           >
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 100 16v-4l-3 3 3 3v-4a8 8 0 01-8-8z" />
+            <circle
+              className="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              strokeWidth="4"
+            />
+            <path
+              className="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 100 16v-4l-3 3 3 3v-4a8 8 0 01-8-8z"
+            />
           </svg>
           <span>API is starting up — this takes up to 60 s on the free tier. Hang tight!</span>
         </div>

@@ -35,6 +35,15 @@ describe('productionConfigProblems', () => {
     ).toEqual([expect.stringContaining('JWT_SECRET')]);
   });
 
+  it('rejects the placeholder value shipped in the example env file', () => {
+    expect(
+      productionConfigProblems({
+        ...good,
+        JWT_SECRET: 'CHANGE_ME_generate_with_openssl_rand_hex_32',
+      }),
+    ).toEqual([expect.stringContaining('JWT_SECRET')]);
+  });
+
   it('requires https for the public origins', () => {
     const problems = productionConfigProblems({
       ...good,

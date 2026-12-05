@@ -1,9 +1,9 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-app: #F8FAFD;
+  --bg-app: #f8fafd;
   --bg-surface: #ffffff;
   --text-primary: #111827;
   --text-secondary: #6b7280;

@@ -1,8 +1,21 @@
 import Link from 'next/link';
-import { AUTH_URL } from '@/lib/api/client';
+import { DemoButton } from '@/components/auth/DemoButton';
 
-export default function LoginPage() {
-  const href = `${AUTH_URL}/v1/auth/google/start`;
+const ERRORS: Record<string, string> = {
+  signin_failed: 'Sign-in did not complete. Please try again.',
+  cancelled: 'Sign-in was cancelled.',
+};
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const sp = await searchParams;
+  const error = typeof sp.error === 'string' ? ERRORS[sp.error] : undefined;
+  const deleted = sp.deleted === '1';
+  // Same host as this page: nginx sends /v1/* to the API.
+  const href = '/v1/auth/google/start';
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F8FAFD] px-4">
@@ -28,8 +41,25 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Sign in button */}
-        <Link
+        {error && (
+          <p
+            role="alert"
+            className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-center text-sm text-red-700"
+          >
+            {error}
+          </p>
+        )}
+        {deleted && (
+          <p
+            role="status"
+            className="mb-4 rounded-lg bg-green-50 px-3 py-2 text-center text-sm text-green-800"
+          >
+            Your account and its data have been deleted.
+          </p>
+        )}
+
+        {/* Sign in button. A full page load, not client navigation: it leaves for Google. */}
+        <a
           href={href}
           className="flex w-full items-center justify-center gap-3 rounded-full border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50"
         >
@@ -53,18 +83,21 @@ export default function LoginPage() {
             />
           </svg>
           Continue with Google
-        </Link>
-
-        {/* Demo button — useful for interviewers to try the app without OAuth */}
-        <a
-          href={`${AUTH_URL}/v1/auth/demo`}
-          className="mt-3 flex w-full items-center justify-center gap-3 rounded-full bg-[#0B57D0] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#044dc2]"
-        >
-          Try demo account
         </a>
 
+        {/* Demo: a private account per visit, wiped nightly, no email sent. */}
+        <DemoButton className="mt-3 flex w-full items-center justify-center gap-3 rounded-full bg-[#0B57D0] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#044dc2] disabled:opacity-60" />
+        <p className="mt-2 text-center text-xs text-gray-500">
+          The demo gives you a private sample calendar. It is deleted every night and sends no
+          email.
+        </p>
+
         <p className="mt-6 text-center text-xs text-gray-400">
-          By signing in, you agree to our terms of service.
+          By signing in you accept that we store your calendar data to run the service. See the{' '}
+          <Link href="/privacy" className="underline">
+            privacy notice
+          </Link>
+          .
         </p>
       </div>
     </div>

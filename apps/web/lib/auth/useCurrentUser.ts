@@ -12,6 +12,8 @@ export type CurrentUser = {
   email: string;
   name?: string;
   picture?: string;
+  /** Per-visit demo account (data is wiped nightly, no email is sent). */
+  isDemo?: boolean;
 };
 
 type AuthState =

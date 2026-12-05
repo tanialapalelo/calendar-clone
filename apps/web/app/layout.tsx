@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import { ToastProvider } from '@/components/ui/Toast';
@@ -34,11 +35,14 @@ const THEME_SCRIPT = `(function(){
   }
 })();`;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // proxy.ts puts a per-request nonce in this header; the inline theme script
+  // needs it to run under the Content-Security-Policy.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -49,7 +53,7 @@ export default function RootLayout({
           falls back to 'dev' locally so the icon still loads.
         */}
         <link rel="icon" href={`/icon.png?v=${process.env.NEXT_PUBLIC_BUILD_ID ?? 'dev'}`} />
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}

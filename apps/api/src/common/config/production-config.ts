@@ -8,7 +8,7 @@
 type Env = Record<string, string | undefined>;
 
 const MIN_SECRET_LENGTH = 32;
-const PLACEHOLDER = /replace|changeme|change-me|example|your-|secret-for/i;
+const PLACEHOLDER = /replace|change[-_ ]?me|example|your-|secret-for/i;
 
 export function productionConfigProblems(env: Env): string[] {
   if (env.NODE_ENV !== 'production') return [];

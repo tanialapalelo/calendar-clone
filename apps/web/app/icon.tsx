@@ -26,63 +26,61 @@ export default function Icon() {
   const ttl = secondsUntilMidnight(now);
 
   return new ImageResponse(
-    (
+    <div
+      style={{
+        width: 64,
+        height: 64,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#fff',
+        borderRadius: 14,
+        border: '2px solid #E5E7EB',
+        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto',
+      }}
+    >
       <div
         style={{
-          width: 64,
-          height: 64,
+          width: 56,
+          height: 56,
+          borderRadius: 12,
+          overflow: 'hidden',
+          border: '1px solid #E5E7EB',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: '#fff',
-          borderRadius: 14,
-          border: '2px solid #E5E7EB',
-          fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto',
+          flexDirection: 'column',
         }}
       >
         <div
           style={{
-            width: 56,
-            height: 56,
-            borderRadius: 12,
-            overflow: 'hidden',
-            border: '1px solid #E5E7EB',
+            background: '#0B57D0',
+            color: '#fff',
+            fontSize: 10,
+            fontWeight: 800,
+            letterSpacing: 1,
+            height: 16,
             display: 'flex',
-            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
           }}
         >
-          <div
-            style={{
-              background: '#0B57D0',
-              color: '#fff',
-              fontSize: 10,
-              fontWeight: 800,
-              letterSpacing: 1,
-              height: 16,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {weekday}
-          </div>
-          <div
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 28,
-              fontWeight: 800,
-              color: '#111827',
-              lineHeight: 1,
-            }}
-          >
-            {day}
-          </div>
+          {weekday}
+        </div>
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 28,
+            fontWeight: 800,
+            color: '#111827',
+            lineHeight: 1,
+          }}
+        >
+          {day}
         </div>
       </div>
-    ),
+    </div>,
     {
       width: 64,
       height: 64,

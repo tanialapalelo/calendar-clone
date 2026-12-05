@@ -8,7 +8,11 @@ import { ToastProvider, useToast } from './Toast';
 // without exposing Toast internals.
 function Trigger({ message, type }: { message: string; type?: 'success' | 'error' | 'info' }) {
   const { showToast } = useToast();
-  return <button type="button" onClick={() => showToast(message, type)}>trigger</button>;
+  return (
+    <button type="button" onClick={() => showToast(message, type)}>
+      trigger
+    </button>
+  );
 }
 
 function setup(props: { message: string; type?: 'success' | 'error' | 'info' }) {
@@ -60,10 +64,14 @@ describe('ToastProvider', () => {
       </ToastProvider>,
     );
 
-    act(() => { fireEvent.click(screen.getByRole('button', { name: 'trigger' })); });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'trigger' }));
+    });
     expect(screen.getByText('will disappear')).toBeInTheDocument();
 
-    act(() => { vi.advanceTimersByTime(5000); });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
     expect(screen.queryByText('will disappear')).not.toBeInTheDocument();
   });
 });
