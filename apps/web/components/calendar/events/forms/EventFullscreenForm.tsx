@@ -24,7 +24,9 @@ import {
   statusOptions,
   unitOfTimeOptions,
 } from '@/constants';
-import LocationAutocomplete, { PlaceSuggestion, } from '@/components/calendar/events/LocationAutoComplete';
+import LocationAutocomplete, {
+  PlaceSuggestion,
+} from '@/components/calendar/events/LocationAutoComplete';
 import RecurrencePicker from '@/components/calendar/events/RecurrencePicker';
 import ColorPicker from '@/components/calendar/events/ColorPicker';
 import { GuestInput } from '@/lib/api/events';
@@ -182,8 +184,7 @@ export function EventFullscreenForm({
         // expose existing meeting provider/url when editing
         meetingProvider:
           ((event as { meetingProvider?: unknown } | undefined)?.meetingProvider as
-            | string
-            | undefined) ?? undefined,
+            string | undefined) ?? undefined,
         meetingUrl:
           ((event as { meetingUrl?: unknown } | undefined)?.meetingUrl as string | undefined) ?? '',
       };
@@ -592,8 +593,7 @@ export function EventFullscreenForm({
 
   // Lightweight alias for the raw API-backed event shape when present
   const apiAny = event as
-    | { meetingUrl?: string | null; meetingProvider?: string | null }
-    | undefined;
+    { meetingUrl?: string | null; meetingProvider?: string | null } | undefined;
 
   return (
     <div className="flex min-h-screen flex-col">

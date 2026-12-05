@@ -1,0 +1,21 @@
+# Runs the nightly database backup once. Install steps: docs/runbooks/backup.md
+#
+# A non-zero exit from scripts/backup.sh makes this unit "failed", which shows
+# in `systemctl status calendar-backup` and `journalctl -u calendar-backup`.
+[Unit]
+Description=Back up the calendar database to R2
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Root-only file (mode 0600) holding BACKUP_BUCKET, R2_ENDPOINT and the R2 token
+# variables. Created by hand on the server, never committed.
+EnvironmentFile=/etc/calendar/backup.conf
+ExecStart=/opt/calendar/app/scripts/backup.sh
+# A hung upload must not block the next night's run.
+TimeoutStartSec=30min
+# The unit only needs docker and the network.
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true

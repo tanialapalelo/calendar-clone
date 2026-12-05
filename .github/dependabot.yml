@@ -46,6 +46,12 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: react-dom
         update-types: [version-update:semver-major]
+      # Prisma 7 changes configuration and the client generator; it needs its
+      # own migration, not an automatic bump. Patch and minor updates still flow.
+      - dependency-name: prisma
+        update-types: [version-update:semver-major]
+      - dependency-name: '@prisma/client'
+        update-types: [version-update:semver-major]
 
   # GitHub Actions — keep workflow actions current (security patches)
   - package-ecosystem: github-actions
@@ -53,3 +59,13 @@ updates:
     schedule:
       interval: weekly
     labels: [dependencies, github-actions]
+
+  # Base images in the production Dockerfiles (pinned by digest, so without this
+  # they would never get security updates).
+  - package-ecosystem: docker
+    directories:
+      - /apps/api
+      - /apps/web
+    schedule:
+      interval: weekly
+    labels: [dependencies, docker]

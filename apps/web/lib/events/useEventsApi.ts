@@ -49,27 +49,34 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   const [unauthorized, setUnauthorized] = useState(false);
 
   // silent=true skips the skeleton (used after CRUD so the grid doesn't flash)
-  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) setLoading(true);
-    try {
-      const data = await listEvents(range);
-      setUnauthorized(false);
-      const email = currentUser.status === 'authenticated' ? currentUser.user.email : undefined;
-      setEvents(data.map((e) => apiEventToCalendarEvent(e, email)));
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setUnauthorized(true);
-        setEvents([]);
-      } else {
-        console.error('[useEventsApi] listEvents failed:', err);
+  const refresh = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!opts?.silent) setLoading(true);
+      try {
+        const data = await listEvents(range);
         setUnauthorized(false);
+        const email = currentUser.status === 'authenticated' ? currentUser.user.email : undefined;
+        setEvents(data.map((e) => apiEventToCalendarEvent(e, email)));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setUnauthorized(true);
+          setEvents([]);
+        } else {
+          console.error('[useEventsApi] listEvents failed:', err);
+          setUnauthorized(false);
+        }
+      } finally {
+        if (!opts?.silent) setLoading(false);
       }
-    } finally {
-      if (!opts?.silent) setLoading(false);
-    }
-  }, [range, currentUser]);
+    },
+    [range, currentUser],
+  );
 
   useEffect(() => {
+    // Fetch on mount and whenever the visible range changes. refresh() raises
+    // the loading flag synchronously so the skeleton shows while the new range
+    // loads; that is the intended behaviour, not a cascading render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
 
@@ -253,6 +260,16 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       updateEvent: updateEventById,
       removeEvent: removeEventById,
     }),
-    [events, loading, mutating, unauthorized, refresh, addEvent, importEvents, updateEventById, removeEventById],
+    [
+      events,
+      loading,
+      mutating,
+      unauthorized,
+      refresh,
+      addEvent,
+      importEvents,
+      updateEventById,
+      removeEventById,
+    ],
   );
 }

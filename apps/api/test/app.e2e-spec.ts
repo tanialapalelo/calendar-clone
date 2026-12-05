@@ -2,7 +2,9 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createE2eApp } from './utils/e2e-app';
 
-describe('Health (e2e)', () => {
+// Health routes are covered in security.e2e-spec.ts. This file keeps the
+// smoke check that the application boots and answers.
+describe('App (e2e)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
@@ -13,24 +15,15 @@ describe('Health (e2e)', () => {
     await app.close();
   });
 
-  it('GET /v1/health', async () => {
+  it('boots and answers /v1/health', async () => {
     await request(app.getHttpServer()).get('/v1/health').expect(200);
   });
 
-  it('GET /v1/db-health', async () => {
-    await request(app.getHttpServer()).get('/v1/db-health').expect(200);
-  });
-
-  it('GET /v1/debug-sentry returns the standard error envelope', async () => {
+  it('answers unknown routes with the standard error envelope', async () => {
     const res = await request(app.getHttpServer())
-      .get('/v1/debug-sentry')
-      .expect(500);
-
-    expect(res.body).toMatchObject({
-      statusCode: 500,
-      error: 'Internal Server Error',
-    });
+      .get('/v1/does-not-exist')
+      .expect(404);
+    expect(res.body).toMatchObject({ statusCode: 404, error: 'Not Found' });
     expect(typeof res.body.requestId).toBe('string');
-    expect(res.body.requestId.length).toBeGreaterThan(0);
   });
 });

@@ -19,10 +19,9 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    // Dynamic import keeps Sentry out of the initial bundle when not configured.
-    import('@sentry/nextjs')
-      .then(({ captureException }) => captureException(error))
-      .catch(() => console.error('[GlobalError]', error));
+    // Only the error's digest is logged: the message can contain user data.
+    // The server logs the full error under the same digest.
+    console.error('[GlobalError]', error.digest ?? 'no digest');
   }, [error]);
 
   return (
@@ -32,8 +31,8 @@ export default function GlobalError({
           <div className="text-5xl">⚠️</div>
           <h1 className="text-xl font-semibold text-[#3c4043]">Something went wrong</h1>
           <p className="max-w-md text-sm text-[#70757a]">
-            An unexpected error occurred. Please try again, and if the problem persists, refresh
-            the page.
+            An unexpected error occurred. Please try again, and if the problem persists, refresh the
+            page.
           </p>
           {error.digest && (
             <code className="rounded bg-gray-100 px-2 py-1 text-[10px] text-gray-500">

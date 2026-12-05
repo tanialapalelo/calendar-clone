@@ -8,7 +8,7 @@ export const REMINDER_CANDIDATE_SELECT = {
   startAt: true,
   endAt: true,
   notifications: true,
-  calendar: { select: { owner: { select: { email: true } } } },
+  calendar: { select: { owner: { select: { email: true, isDemo: true } } } },
 } satisfies Prisma.EventSelect;
 
 export type ReminderCandidateEvent = Prisma.EventGetPayload<{

@@ -1,373 +1,119 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Event } from '@prisma/client';
-import nodemailer from 'nodemailer';
+import { frontendUrl, intFromEnv } from '../common/config/urls';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
+import { escapeHtml } from '../common/security/escape-html';
+import { isSuppressedRecipient } from './recipient';
 
-// Minimal interface we rely on from nodemailer to avoid importing noisy types
-interface SmtpTransporter {
-  sendMail(options: Record<string, unknown>): Promise<unknown>;
-  verify?(): Promise<void>;
-}
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
+const SEND_TIMEOUT_MS = 10_000;
 
+type Message = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  ics?: string;
+};
+
+/**
+ * Sends email through the Brevo HTTP API (HTTPS, port 443). There is no SMTP
+ * path on purpose: the server's provider blocks it, and one transport is one
+ * thing to secure and monitor.
+ *
+ * Safety rules, all enforced here so no caller can forget them:
+ *   - unroutable addresses (demo accounts and placeholders) get nothing,
+ *   - a global daily cap (MAIL_DAILY_LIMIT) protects the sender reputation,
+ *   - every interpolated value is HTML-escaped,
+ *   - recipient addresses are never written to the logs.
+ *
+ * Without BREVO_API_KEY: development logs that a mail would go out and reports
+ * success; production reports failure and never pretends it sent.
+ */
 @Injectable()
 export class MailerService {
   private readonly logger = new Logger(MailerService.name);
-  private transporter: SmtpTransporter | null = null;
 
-  constructor() {
-    const host = process.env.MAIL_HOST ?? 'localhost';
-    const port = process.env.MAIL_PORT ? Number(process.env.MAIL_PORT) : 1025;
-    const user = process.env.MAIL_USER ?? undefined;
-    const pass = process.env.MAIL_PASS ?? undefined;
-
-    // In test mode, use an in-memory stub transporter to avoid network I/O.
-    if (process.env.NODE_ENV === 'test') {
-      this.transporter = {
-        sendMail: (opts: Record<string, unknown>) => {
-          const rawTo = opts['to'];
-          const accepted = Array.isArray(rawTo)
-            ? rawTo
-            : rawTo != null
-              ? [rawTo]
-              : [];
-          const messageId = `<test-${Date.now()}@test>`;
-          const rawFrom = opts['from'];
-          let fromStr: string;
-          if (typeof rawFrom === 'string') {
-            fromStr = rawFrom;
-          } else if (rawFrom && typeof rawFrom === 'object') {
-            try {
-              fromStr = JSON.stringify(rawFrom);
-            } catch {
-              fromStr = 'test';
-            }
-          } else if (rawFrom == null) {
-            fromStr = 'test';
-          } else if (
-            typeof rawFrom === 'number' ||
-            typeof rawFrom === 'boolean' ||
-            typeof rawFrom === 'bigint' ||
-            typeof rawFrom === 'symbol'
-          ) {
-            fromStr = String(rawFrom);
-          } else {
-            fromStr = 'test';
-          }
-          return Promise.resolve({
-            accepted,
-            rejected: [],
-            response: '250 OK (test)',
-            envelope: {
-              from:
-                process.env.MAIL_ENVELOPE_FROM ??
-                process.env.MAIL_USER ??
-                fromStr,
-              to: accepted,
-            },
-            messageId,
-          });
-        },
-      } as SmtpTransporter;
-      this.logger.debug('Using test stub mail transporter');
-      return;
-    }
-
-    // If BREVO_API_KEY is set, the HTTP API path is used — no SMTP transporter needed.
-    // Most cloud platforms (Render, Vercel, Railway) block outbound SMTP ports at the
-    // network level, so SMTP will always time-out in those environments.
-    if (process.env.BREVO_API_KEY) {
-      this.logger.log('Brevo HTTP API key detected — SMTP transporter skipped');
-      return;
-    }
-
-    // Warn clearly at startup so the issue is visible in Render/production logs.
-    if (
-      !process.env.MAIL_HOST ||
-      !process.env.MAIL_USER ||
-      !process.env.MAIL_PASS
-    ) {
-      this.logger.warn(
-        'No BREVO_API_KEY and no SMTP env vars (MAIL_HOST/MAIL_USER/MAIL_PASS). ' +
-          'Emails will NOT be sent. ' +
-          'Set BREVO_API_KEY in Render → Environment (recommended) or configure SMTP vars.',
-      );
-    }
-
-    try {
-      const secureEnv = process.env.MAIL_SECURE;
-      const secure =
-        typeof secureEnv !== 'undefined'
-          ? secureEnv === '1' || secureEnv === 'true'
-          : port === 465;
-
-      const service = process.env.MAIL_SERVICE ?? undefined;
-      const tlsRejectUnauthorized =
-        process.env.MAIL_TLS_REJECT_UNAUTHORIZED !== '0';
-      const debugMode = process.env.DEBUG_MAILER === '1';
-
-      const baseOpts: Record<string, unknown> = {
-        host,
-        port,
-        secure,
-        tls: { rejectUnauthorized: tlsRejectUnauthorized },
-        ...(secure ? {} : { requireTLS: true }),
-        ...(debugMode ? { logger: true, debug: true } : {}),
-      };
-
-      const opts: Record<string, unknown> = user
-        ? { ...baseOpts, auth: { user, pass }, ...(service ? { service } : {}) }
-        : { ...baseOpts, ...(service ? { service } : {}) };
-
-      const createTransport = (
-        nodemailer as unknown as {
-          createTransport: (opts: Record<string, unknown>) => unknown;
-        }
-      ).createTransport;
-      this.transporter = createTransport(opts) as SmtpTransporter;
-
-      if (this.transporter?.verify) {
-        this.transporter
-          .verify()
-          .then(() => {
-            this.logger.log(
-              `SMTP transporter ready (${host}:${port}, secure=${secure})`,
-            );
-          })
-          .catch((err: unknown) => {
-            const errMsg =
-              err instanceof Error
-                ? err.message
-                : typeof err === 'string'
-                  ? err
-                  : JSON.stringify(err);
-            if (
-              errMsg.includes('535') ||
-              /BadCredentials|Invalid login/i.test(errMsg)
-            ) {
-              this.logger.warn(
-                `SMTP verify failed (${host}:${port}): auth error — check MAIL_USER / MAIL_PASS`,
-              );
-            } else if (/timeout/i.test(errMsg)) {
-              this.logger.warn(
-                `SMTP verify timed out (${host}:${port}). ` +
-                  'Cloud platforms (Render, Vercel) block outbound SMTP ports at the network level. ' +
-                  'Set BREVO_API_KEY to use the Brevo HTTP API instead (port 443, never blocked).',
-              );
-            } else {
-              this.logger.warn(
-                `SMTP verify failed (${host}:${port}): ${errMsg}`,
-              );
-            }
-          });
-      } else {
-        this.logger.debug(
-          `SMTP transporter configured (${host}:${port}, secure=${secure})`,
-        );
-      }
-    } catch (err: unknown) {
-      const errMsg =
-        err instanceof Error
-          ? err.message
-          : typeof err === 'string'
-            ? err
-            : JSON.stringify(err);
-      this.logger.debug(
-        'Failed to create SMTP transporter, will log mails instead',
-        errMsg,
-      );
-      this.transporter = null;
+  constructor(private readonly limiter: GlobalLimiter) {
+    if (process.env.NODE_ENV === 'production' && !process.env.BREVO_API_KEY) {
+      this.logger.warn('BREVO_API_KEY is not set: no email will be sent');
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Brevo HTTP API (preferred in production — unaffected by SMTP port blocks)
-  // ─────────────────────────────────────────────────────────────────────────
+  private dailyLimit(): number {
+    return intFromEnv('MAIL_DAILY_LIMIT', 300);
+  }
 
-  private async sendViaBrevoApi(params: {
-    to: string;
-    subject: string;
-    html: string;
-    text: string;
-    ics?: string;
-  }): Promise<boolean> {
+  /** True while the daily cap still allows another email. Consumes nothing. */
+  hasCapacity(): boolean {
+    return this.limiter.hasCapacity('mail-daily', this.dailyLimit(), DAY_MS);
+  }
+
+  private async deliver(msg: Message): Promise<boolean> {
+    if (isSuppressedRecipient(msg.to)) {
+      this.logger.debug('mail suppressed: recipient is not deliverable');
+      return false;
+    }
+    if (!this.limiter.take('mail-daily', this.dailyLimit(), DAY_MS)) {
+      this.logger.warn('mail not sent: daily limit reached');
+      return false;
+    }
+
     const apiKey = process.env.BREVO_API_KEY;
-    if (!apiKey) return false;
-
-    const fromEmail =
-      process.env.MAIL_FROM ?? process.env.MAIL_USER ?? 'no-reply@example.com';
-    // Brevo requires sender.name to be set; derive it from the "Name <email>" format if present.
-    const fromMatch = fromEmail.match(/^"?([^"<]+)"?\s*<([^>]+)>$/);
-    const sender = fromMatch
-      ? { name: fromMatch[1].trim(), email: fromMatch[2].trim() }
-      : { name: 'Calendar', email: fromEmail };
+    if (!apiKey) {
+      if (process.env.NODE_ENV === 'production') return false;
+      this.logger.log(`[dev] mail not sent (no BREVO_API_KEY): ${msg.subject}`);
+      return true;
+    }
 
     const body: Record<string, unknown> = {
-      sender,
-      to: [{ email: params.to }],
-      subject: params.subject,
-      htmlContent: params.html,
-      textContent: params.text,
+      sender: this.sender(),
+      to: [{ email: msg.to }],
+      subject: msg.subject,
+      htmlContent: msg.html,
+      textContent: msg.text,
     };
-
-    if (params.ics) {
-      body['attachment'] = [
+    if (msg.ics) {
+      body.attachment = [
         {
-          content: Buffer.from(params.ics).toString('base64'),
+          content: Buffer.from(msg.ics).toString('base64'),
           name: 'invite.ics',
         },
       ];
     }
 
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'api-key': apiKey,
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      this.logger.error(`Brevo API send failed (${res.status}): ${txt}`);
+    try {
+      const res = await fetch(process.env.BREVO_API_URL || DEFAULT_BREVO_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'api-key': apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        // The status is enough to act on. The response body can repeat the
+        // recipient address, so it is not logged.
+        this.logger.error(`Brevo send failed with status ${res.status}`);
+        return false;
+      }
+      this.logger.log('mail sent');
+      return true;
+    } catch (err: unknown) {
+      this.logger.error(
+        `Brevo send failed: ${err instanceof Error ? err.name : 'unknown error'}`,
+      );
       return false;
     }
-
-    return true;
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Shared delivery — tries Brevo API, then SMTP, then Postmark, then logs.
-  // Both sendInvitation and sendReminder funnel through this.
-  // ─────────────────────────────────────────────────────────────────────────
-
-  private async deliver(params: {
-    to: string;
-    subject: string;
-    html: string;
-    text: string;
-    ics?: string;
-  }): Promise<boolean> {
-    const { to, subject, html, text, ics } = params;
-    const host = process.env.MAIL_HOST ?? 'localhost';
-    const port = process.env.MAIL_PORT ? Number(process.env.MAIL_PORT) : 1025;
-
-    // 1. Brevo HTTP API — preferred in production (not blocked by cloud platforms)
-    if (process.env.BREVO_API_KEY) {
-      const sent = await this.sendViaBrevoApi({ to, subject, html, text, ics });
-      if (sent) {
-        this.logger.log(`[MAILER] email sent via Brevo API to ${to}`);
-        return true;
-      }
-      // Fall through to SMTP if Brevo API call itself failed (e.g. invalid key)
-    }
-
-    // 2. SMTP — works in local dev (MailHog) but blocked on most cloud platforms
-    if (this.transporter) {
-      try {
-        const fromAddr =
-          process.env.MAIL_FROM ??
-          process.env.MAIL_USER ??
-          'no-reply@example.com';
-        await this.transporter.sendMail({
-          from: fromAddr,
-          to,
-          subject,
-          text,
-          html,
-          alternatives: ics
-            ? [
-                {
-                  content: ics,
-                  contentType: 'text/calendar; method=REQUEST; charset=utf-8',
-                  contentTransferEncoding: '7bit',
-                },
-              ]
-            : undefined,
-          attachments: ics
-            ? [
-                {
-                  content: ics,
-                  filename: 'invite.ics',
-                  contentType: 'text/calendar; charset=utf-8',
-                  contentDisposition: 'inline',
-                  contentTransferEncoding: '7bit',
-                },
-              ]
-            : undefined,
-          headers: ics
-            ? { 'Content-class': 'urn:content-classes:calendarmessage' }
-            : undefined,
-        });
-        this.logger.log(`[MAILER] email sent via SMTP to ${to}`);
-        return true;
-      } catch (err: unknown) {
-        const errMsg =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string'
-              ? err
-              : JSON.stringify(err);
-        this.logger.error(
-          `Mailer SMTP send failed (${host}:${port}): ${errMsg}`,
-        );
-      }
-    }
-
-    // 3. Postmark HTTP API fallback
-    const postmarkToken =
-      process.env.POSTMARK_API_TOKEN ?? process.env.POSTMARK_SERVER_TOKEN;
-    if (postmarkToken) {
-      try {
-        const body: Record<string, unknown> = {
-          From: process.env.MAIL_FROM ?? 'no-reply@example.com',
-          To: to,
-          Subject: subject,
-          HtmlBody: html,
-          TextBody: text,
-        };
-        if (ics) {
-          body['Attachments'] = [
-            {
-              Name: 'invite.ics',
-              Content: Buffer.from(ics).toString('base64'),
-              ContentType: 'text/calendar; charset=utf-8',
-            },
-          ];
-        }
-        const res = await fetch('https://api.postmarkapp.com/email', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Postmark-Server-Token': postmarkToken,
-          },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) {
-          const txt = await res.text().catch(() => '');
-          this.logger.warn(`Postmark send failed (${res.status}): ${txt}`);
-          return false;
-        }
-        this.logger.log(`[MAILER] email sent via Postmark to ${to}`);
-        return true;
-      } catch (err: unknown) {
-        const errMsg =
-          err instanceof Error
-            ? err.message
-            : typeof err === 'string'
-              ? err
-              : JSON.stringify(err);
-        this.logger.warn(`Postmark send failed: ${errMsg}`);
-      }
-    }
-
-    // 4. Nothing configured — log for debugging
-    this.logger.debug('[MAILER STUB] deliver', { to, subject, hasIcs: !!ics });
-    return false;
+  /** MAIL_FROM is "Name <address>" or just an address. */
+  private sender(): { name: string; email: string } {
+    const from = process.env.MAIL_FROM ?? 'no-reply@example.com';
+    const match = from.match(/^"?([^"<]+?)"?\s*<([^>]+)>$/);
+    return match
+      ? { name: match[1].trim(), email: match[2].trim() }
+      : { name: 'Calendar', email: from.trim() };
   }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Public methods
-  // ─────────────────────────────────────────────────────────────────────────
 
   async sendInvitation(
     ev: Partial<Event>,
@@ -375,31 +121,29 @@ export class MailerService {
     token: string,
     ics?: string,
   ): Promise<boolean> {
-    const frontend = process.env.FRONTEND_URL ?? 'http://localhost:3000';
-    const apiBase = process.env.API_URL ?? `${frontend.replace(/\/$/, '')}/v1`;
-
-    const rsvpUrl = `${frontend.replace(/\/$/, '')}/invitations/${encodeURIComponent(token)}`;
-    const icsUrl = `${apiBase.replace(/\/$/, '')}/invitations/${encodeURIComponent(token)}/ics`;
-    const subject = `Invitation: ${ev.title ?? 'Event'}`;
+    const frontend = frontendUrl();
+    const rsvpUrl = `${frontend}/invitations/${encodeURIComponent(token)}`;
+    const icsUrl = `${frontend}/v1/invitations/${encodeURIComponent(token)}/ics`;
+    const title = oneLine(ev.title ?? 'Event');
 
     const text =
-      `You're invited to ${ev.title ?? 'an event'}\n\n` +
-      `Accept: ${rsvpUrl}?rsvp=accepted\n` +
-      `Tentative: ${rsvpUrl}?rsvp=tentative\n` +
-      `Decline: ${rsvpUrl}?rsvp=declined\n\n` +
+      `You're invited to ${title}\n\n` +
+      `Respond: ${rsvpUrl}\n\n` +
       `Download calendar file: ${icsUrl}`;
 
     const html =
-      `<p>You're invited to <strong>${ev.title ?? 'an event'}</strong>.</p>` +
-      `<p>` +
-      `<a href="${rsvpUrl}?rsvp=accepted">Accept</a> | ` +
-      `<a href="${rsvpUrl}?rsvp=tentative">Tentative</a> | ` +
-      `<a href="${rsvpUrl}?rsvp=declined">Decline</a>` +
-      `</p>` +
+      `<p>You're invited to <strong>${escapeHtml(title)}</strong>.</p>` +
+      `<p><a href="${escapeHtml(rsvpUrl)}">Respond to this invitation</a></p>` +
       `<p>If your mail client doesn't add the event automatically, ` +
-      `<a href="${icsUrl}">download the .ics file</a>.</p>`;
+      `<a href="${escapeHtml(icsUrl)}">download the .ics file</a>.</p>`;
 
-    return this.deliver({ to: toEmail, subject, html, text, ics });
+    return this.deliver({
+      to: toEmail,
+      subject: `Invitation: ${title}`,
+      html,
+      text,
+      ics,
+    });
   }
 
   async sendReminder(
@@ -413,27 +157,40 @@ export class MailerService {
     toEmail: string,
     notification: { amount: number; unit: string; anchor?: string },
   ): Promise<boolean> {
-    const frontend = process.env.FRONTEND_URL ?? 'http://localhost:3000';
-    const eventUrl = `${frontend.replace(/\/$/, '')}/events/${encodeURIComponent(event.id)}/edit`;
+    // The web route is /events/edit/[id].
+    const eventUrl = `${frontendUrl()}/events/edit/${encodeURIComponent(event.id)}`;
 
     const anchorLabel = notification.anchor === 'end' ? 'ends' : 'starts';
     const whenLabel = `${notification.amount} ${notification.unit} before it ${anchorLabel}`;
     const startLabel = event.startAt.toISOString();
+    const title = oneLine(event.title);
 
-    const subject = `Reminder: ${event.title}`;
     const text =
-      `${event.title}\n\n` +
+      `${title}\n\n` +
       `Starts: ${startLabel}\n` +
-      (event.location ? `Location: ${event.location}\n` : '') +
+      (event.location ? `Location: ${oneLine(event.location)}\n` : '') +
       `\nThis reminder was scheduled for ${whenLabel}.\n\n` +
       `View event: ${eventUrl}`;
-    const html =
-      `<p><strong>${event.title}</strong></p>` +
-      `<p>Starts: ${startLabel}</p>` +
-      (event.location ? `<p>Location: ${event.location}</p>` : '') +
-      `<p>This reminder was scheduled for ${whenLabel}.</p>` +
-      `<p><a href="${eventUrl}">View event</a></p>`;
 
-    return this.deliver({ to: toEmail, subject, html, text });
+    const html =
+      `<p><strong>${escapeHtml(title)}</strong></p>` +
+      `<p>Starts: ${escapeHtml(startLabel)}</p>` +
+      (event.location
+        ? `<p>Location: ${escapeHtml(oneLine(event.location))}</p>`
+        : '') +
+      `<p>This reminder was scheduled for ${escapeHtml(whenLabel)}.</p>` +
+      `<p><a href="${escapeHtml(eventUrl)}">View event</a></p>`;
+
+    return this.deliver({
+      to: toEmail,
+      subject: `Reminder: ${title}`,
+      html,
+      text,
+    });
   }
+}
+
+/** Collapses line breaks so user text cannot break out of a subject or a text line. */
+function oneLine(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
 }

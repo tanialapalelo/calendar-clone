@@ -1,11 +1,6 @@
-// Empty string → relative URLs → Next.js rewrites proxy /v1/* to the API server,
-// keeping cookies first-party on the frontend domain.
+// Empty string → relative URLs. nginx (or, without it, the Next rewrite) sends
+// /v1/* to the API on the same host, so the session cookie is first-party.
 export const API_URL = '';
-
-// Direct URL to the API, used only for auth navigation links (demo, Google sign-in).
-// These must bypass the Next.js proxy so that OAuth state cookies are scoped to
-// the API domain (Render), not the frontend domain (Vercel).
-export const AUTH_URL = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '');
 
 // ---------------------------------------------------------------------------
 // ApiError — thrown by apiFetch on non-2xx responses.

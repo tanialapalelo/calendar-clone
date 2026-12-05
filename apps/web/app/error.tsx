@@ -7,7 +7,6 @@ import { useEffect } from 'react';
  *
  * Renders when any component below in the route segment throws during render
  * or in an effect / event handler that wasn't caught locally.
- * Ships the error to Sentry when NEXT_PUBLIC_SENTRY_DSN is configured.
  */
 export default function GlobalError({
   error,
@@ -17,10 +16,9 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    // Dynamic import keeps Sentry out of the initial bundle when not configured.
-    import('@sentry/nextjs')
-      .then(({ captureException }) => captureException(error))
-      .catch(() => console.error('[GlobalError]', error));
+    // Only the error's digest is logged: the message can contain user data.
+    // The server logs the full error under the same digest.
+    console.error('[GlobalError]', error.digest ?? 'no digest');
   }, [error]);
 
   return (

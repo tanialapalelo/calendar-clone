@@ -1,0 +1,27 @@
+# Settings for scripts/backup.sh and scripts/restore*.sh. Copy to
+# /etc/calendar/backup.conf on the server, mode 0600, owner root:
+#
+#   sudo install -m 0600 -o root -g root deploy/backup.conf.example /etc/calendar/backup.conf
+#   sudoedit /etc/calendar/backup.conf
+#
+# Every value is a placeholder (CHANGE_ME). No quotes needed. Use a bucket and a
+# token created only for this project (docs/runbooks/backup.md, step 1).
+
+# Name of the private R2 bucket.
+BACKUP_BUCKET=CHANGE_ME
+
+# R2 S3 endpoint: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+R2_ENDPOINT=https://CHANGE_ME.r2.cloudflarestorage.com
+
+# R2 API token, scoped to the one bucket (Object Read and Write).
+AWS_ACCESS_KEY_ID=CHANGE_ME
+AWS_SECRET_ACCESS_KEY=CHANGE_ME
+
+# Optional. Only if the first upload fails with a checksum or NotImplemented
+# style error (see docs/runbooks/backup.md, step 3), uncomment both:
+# AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+# AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+
+# Optional. A URL that is fetched after every fully successful backup, for an
+# external "did the backup run" monitor. Leave out to turn it off.
+# BACKUP_HEARTBEAT_URL=

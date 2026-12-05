@@ -2,80 +2,37 @@
 import './instrument';
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
-import { NestExpressApplication } from '@nestjs/platform-express';
-import { AppModule } from './app.module';
-import cookieParser from 'cookie-parser';
-import { ValidationPipe } from '@nestjs/common';
-import helmet from 'helmet';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from 'nestjs-pino';
-import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { AppModule } from './app.module';
+import { configureApp } from './configure-app';
+import { productionConfigProblems } from './common/config/production-config';
 
 async function bootstrap() {
+  // Refuse to start production with a weak or missing setting, rather than
+  // run and fail on the first request. Only variable names are printed.
+  const problems = productionConfigProblems(process.env);
+  if (problems.length > 0) {
+    for (const p of problems) console.error(`config error: ${p}`);
+    process.exit(1);
+  }
+
   // Disable NestJS default logger during bootstrap so we don't get duplicate output.
   // The Pino logger (registered in AppModule) replaces it after the app is created.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bufferLogs: true,
   });
   app.useLogger(app.get(Logger));
-
-  // Render puts exactly one proxy hop in front of the app; trust it so
-  // req.ip resolves to the real client IP (not Render's proxy) — needed
-  // for the throttler's per-IP rate limit to work per-client instead of
-  // treating all traffic as a single IP.
-  app.set('trust proxy', 1);
-
-  // Security headers (allow Swagger UI inline scripts in dev)
-  app.use(
-    helmet({
-      contentSecurityPolicy:
-        process.env.NODE_ENV === 'production' ? undefined : false,
-    }),
-  );
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-
-  // Consistent error envelope + request ID correlation across all routes
-  app.useGlobalFilters(new AllExceptionsFilter());
-
-  app.setGlobalPrefix('v1');
-
-  app.use(cookieParser());
-  const origins = (process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(
-    ',',
-  );
-  app.enableCors({
-    origin: (
-      origin: string | undefined,
-      cb: (err: Error | null, allow?: boolean) => void,
-    ) => cb(null, !origin || origins.includes(origin)),
-    credentials: true,
-  });
-
-  // Swagger docs — only in non-production
-  if (process.env.NODE_ENV !== 'production') {
-    const config = new DocumentBuilder()
-      .setTitle('Calendar API')
-      .setDescription('Google Calendar clone REST API')
-      .setVersion('1.0')
-      .addCookieAuth('access_token')
-      .build();
-    const document = SwaggerModule.createDocument(app, config);
-    SwaggerModule.setup('v1/docs', app, document);
-  }
+  configureApp(app);
 
   app.enableShutdownHooks();
 
-  await app.listen(process.env.PORT ?? 3001);
+  // The container publishes this port on loopback only. Listening on all
+  // interfaces inside the container is what lets Docker reach it.
+  await app.listen(process.env.PORT ?? 3001, process.env.HOST ?? '0.0.0.0');
 }
 
 bootstrap().catch((err: unknown) => {
-  console.error(err);
+  console.error(err instanceof Error ? err.name : 'startup failed');
   process.exit(1);
 });

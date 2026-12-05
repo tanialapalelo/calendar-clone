@@ -55,6 +55,8 @@ export function useCalendarsApi() {
   }, []);
 
   useEffect(() => {
+    // Fetch on mount. refresh() raises the loading flag first on purpose.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
 

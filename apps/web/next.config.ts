@@ -1,25 +1,41 @@
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
-const nextConfig: NextConfig = {
-  // Enables `next build` to produce a minimal self-contained server
-  // (used by the Dockerfile for production deployments)
-  output: 'standalone',
+// Where the Next server reaches the API. Inside the production Docker network
+// the API is the service called `api` on port 3001, so the default is fixed
+// and the same image runs anywhere. nginx sends /v1/* straight to the API, so
+// in production this rewrite is only a fallback (for example when testing the
+// web container on its own port); in development it points at the local API.
+const API_INTERNAL_URL = process.env.API_INTERNAL_URL ?? 'http://localhost:3001';
 
-  // Allow the dev server to proxy images from external sources if needed
-  images: {
-    remotePatterns: [
-      { protocol: 'https', hostname: 'lh3.googleusercontent.com' }, // Google profile pictures
-    ],
-  },
+const nextConfig: NextConfig = {
+  // Minimal self-contained server for the Docker image.
+  output: 'standalone',
+  // In a monorepo the build must trace files from the repository root.
+  outputFileTracingRoot: path.join(__dirname, '../..'),
+  poweredByHeader: false,
 
   // Proxy API calls under the web origin so cookies are first-party.
-  // In production on Vercel this will make requests to /v1/* go to your API
-  // (set NEXT_PUBLIC_API_URL to your Render API e.g. https://api.example.com).
   async rewrites() {
+    return [{ source: '/v1/:path*', destination: `${API_INTERNAL_URL}/v1/:path*` }];
+  },
+
+  // Headers that do not depend on the request. The Content-Security-Policy
+  // needs a fresh nonce per request, so proxy.ts sets it instead.
+  async headers() {
     return [
       {
-        source: '/v1/:path*',
-        destination: `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/v1/:path*`,
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+          },
+        ],
       },
     ];
   },

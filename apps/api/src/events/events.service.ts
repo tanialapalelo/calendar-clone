@@ -1,7 +1,10 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { addDays, addMilliseconds } from 'date-fns';
@@ -12,6 +15,9 @@ import { randomBytes, randomUUID } from 'crypto';
 import { CalendarsService } from '../calendars/calendars.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
+import { intFromEnv } from '../common/config/urls';
+import { icsParam, icsText } from './ics-text';
 import { CreateEventDto } from './dto/create-event.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import {
@@ -41,11 +47,25 @@ import type { RecurrenceScope } from './recurrence/scope';
 
 @Injectable()
 export class EventsService {
+  private readonly logger = new Logger(EventsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly calendars: CalendarsService,
     private readonly mailer: MailerService,
+    private readonly limiter: GlobalLimiter,
   ) {}
+
+  /**
+   * Logs a non-fatal failure by name only. Error messages from the database
+   * driver can repeat submitted values (titles, guest addresses), so they are
+   * never written to the logs.
+   */
+  private failed(what: string, err: unknown): void {
+    this.logger.warn(
+      `${what}: ${err instanceof Error ? err.name : 'unknown error'}`,
+    );
+  }
 
   // Helper: compute a lighter/transparent color from a hex input.
   // Returns an rgba() string when hex is provided, otherwise undefined.
@@ -270,8 +290,7 @@ export class EventsService {
         recurrenceTimeZone,
         guests: (dto.guests ?? undefined) as Prisma.InputJsonValue | undefined,
         notifications: (dto.notifications ?? undefined) as
-          | Prisma.InputJsonValue
-          | undefined,
+          Prisma.InputJsonValue | undefined,
         visibility: dto.visibility,
         busyStatus: dto.busyStatus,
       },
@@ -283,7 +302,7 @@ export class EventsService {
       await this._maybeGenerateAndPersistMeeting(userId, created.id, dto);
     } catch (meetErr) {
       // Non-fatal; log and continue returning created event. Frontend can refresh to see meeting.
-      console.error('Failed to generate meeting for event', meetErr);
+      this.failed('Failed to generate meeting for event', meetErr);
     }
 
     // If the creator supplied a list of guests at event creation, ensure
@@ -298,7 +317,7 @@ export class EventsService {
       } catch (inviteErr) {
         // Non-fatal; surface to logs for debugging
 
-        console.error(
+        this.failed(
           'createForUser: failed to create/send invitations',
           inviteErr,
         );
@@ -498,7 +517,7 @@ export class EventsService {
         Object.assign(exceptionData, {
           meetingProvider: 'jitsi',
           meetingUrl: url,
-          meetingData: { room } as Prisma.InputJsonValue,
+          meetingData: { room },
         });
       }
     }
@@ -680,7 +699,7 @@ export class EventsService {
       const ownerId = calRow?.ownerId ?? '';
       await this._maybeGenerateAndPersistMeeting(ownerId, created.id, dto);
     } catch (err: unknown) {
-      console.error('Failed to generate meeting for following instance', err);
+      this.failed('Failed to generate meeting for following instance', err);
     }
 
     // Re-fetch to include any meeting fields that may have been persisted
@@ -795,9 +814,7 @@ export class EventsService {
           : {}),
         ...(dto.location !== undefined ? { location: dto.location } : {}),
         ...(dto.color !== undefined ? { color: dto.color } : {}),
-        ...(dto.guests !== undefined
-          ? { guests: dto.guests as Prisma.InputJsonValue }
-          : {}),
+        ...(dto.guests !== undefined ? { guests: dto.guests } : {}),
         ...(dto.notifications !== undefined
           ? { notifications: dto.notifications as Prisma.InputJsonValue }
           : {}),
@@ -836,7 +853,7 @@ export class EventsService {
           dto,
         );
       } catch (err) {
-        console.error('Failed to generate meeting for updated event', err);
+        this.failed('Failed to generate meeting for updated event', err);
       }
 
       // Re-fetch updated event so any meeting fields are included in the response
@@ -911,7 +928,7 @@ export class EventsService {
       data: {
         meetingProvider: 'jitsi',
         meetingUrl: url,
-        meetingData: meetingData as Prisma.InputJsonValue,
+        meetingData: meetingData,
       },
     });
   }
@@ -1060,7 +1077,7 @@ export class EventsService {
         calendar: {
           select: {
             ownerId: true,
-            owner: { select: { email: true, name: true } },
+            owner: { select: { email: true, name: true, isDemo: true } },
           },
         },
         title: true,
@@ -1085,9 +1102,29 @@ export class EventsService {
     if (ev.calendar?.ownerId !== userId)
       throw new ForbiddenException('Forbidden');
 
+    // Sending an invitation emails a stranger: the most abusable thing the app
+    // does. Demo accounts may never do it, and every account has an hourly cap
+    // on how many addresses it can mail.
+    if (ev.calendar.owner.isDemo) {
+      throw new ForbiddenException('Invitations are disabled in the demo');
+    }
+    const hourMs = 60 * 60 * 1000;
+    if (
+      !this.limiter.take(
+        `invites:${userId}`,
+        intFromEnv('INVITES_PER_USER_PER_HOUR', 40),
+        hourMs,
+        emails.length,
+      )
+    ) {
+      throw new HttpException(
+        'Too many invitations sent recently. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     type GuestInput =
-      | string
-      | { email: string; permissions?: Prisma.InputJsonValue };
+      string | { email: string; permissions?: Prisma.InputJsonValue };
     const results: { email: string; invitationId?: string; error?: string }[] =
       [];
     for (const raw of emails as GuestInput[]) {
@@ -1113,11 +1150,11 @@ export class EventsService {
           email,
           rsvp: 'needsAction',
           permissions: permissions,
-        } as Prisma.EventAttendeeCreateInput;
+        };
         const updateData: Prisma.EventAttendeeUpdateInput = {
           rsvp: 'needsAction',
           permissions: permissions,
-        } as Prisma.EventAttendeeUpdateInput;
+        };
         await this.prisma.eventAttendee.upsert({
           where: { eventId_email: { eventId, email } },
           create: createData,
@@ -1135,7 +1172,9 @@ export class EventsService {
         // Organizer: prefer calendar owner email, fall back to MAIL_FROM env
         let organizerEmail =
           ev.calendar?.owner?.email ?? process.env.MAIL_FROM ?? undefined;
-        const organizerCN = ev.calendar?.owner?.name ?? undefined;
+        const organizerCN = ev.calendar?.owner?.name
+          ? icsParam(ev.calendar.owner.name) || undefined
+          : undefined;
         if (organizerEmail && organizerEmail.includes('<')) {
           const m = organizerEmail.match(/<([^>]+)>/);
           if (m) organizerEmail = m[1];
@@ -1155,11 +1194,11 @@ export class EventsService {
           'BEGIN:VEVENT',
           `UID:${uid}`,
           `DTSTAMP:${dtStamp}`,
-          `SUMMARY:${(ev.title ?? 'Event').replace(/\r?\n/g, ' ')}`,
+          `SUMMARY:${icsText(ev.title ?? 'Event')}`,
           ev.description
-            ? `DESCRIPTION:${String(ev.description).replace(/\r?\n/g, '\\n')}`
+            ? `DESCRIPTION:${icsText(String(ev.description))}`
             : null,
-          ev.location ? `LOCATION:${String(ev.location)}` : null,
+          ev.location ? `LOCATION:${icsText(String(ev.location))}` : null,
           organizerLine,
           attendeeLine,
           'SEQUENCE:0',
@@ -1203,7 +1242,7 @@ export class EventsService {
         } catch (updateErr) {
           // Non-fatal: we tried to persist delivery status but don't fail the whole flow
 
-          console.error('Failed to update invitation send status', updateErr);
+          this.failed('Failed to update invitation send status', updateErr);
         }
 
         // Also create a copy of the event in the recipient's default calendar
@@ -1264,7 +1303,7 @@ export class EventsService {
                   meetingUrl: ev.meetingUrl ?? undefined,
                   meetingData: ev.meetingData ?? undefined,
                   // store invitation metadata so UI can show lighter bg/stripe
-                  guests: invitationMeta as Prisma.InputJsonValue,
+                  guests: invitationMeta,
                 },
                 select: { id: true },
               });
@@ -1280,7 +1319,7 @@ export class EventsService {
             }
           }
         } catch (copyErr) {
-          console.error(
+          this.failed(
             'Failed to create recipient calendar copy for invitation',
             copyErr,
           );
@@ -1340,7 +1379,8 @@ export class EventsService {
       if (m) organizerEmail = m[1];
       else if (rawMailFrom.includes('@')) organizerEmail = rawMailFrom;
       const nameMatch = rawMailFrom.match(/^(.*?)\s*</);
-      if (nameMatch && nameMatch[1].trim()) organizerCN = nameMatch[1].trim();
+      if (nameMatch && icsParam(nameMatch[1]))
+        organizerCN = icsParam(nameMatch[1]);
     }
 
     const organizerLine = organizerEmail
@@ -1359,11 +1399,9 @@ export class EventsService {
       'BEGIN:VEVENT',
       `UID:${uid}`,
       `DTSTAMP:${dtStamp}`,
-      `SUMMARY:${(ev.title ?? 'Event').replace(/\r?\n/g, ' ')}`,
-      ev.description
-        ? `DESCRIPTION:${String(ev.description).replace(/\r?\n/g, '\\n')}`
-        : null,
-      ev.location ? `LOCATION:${String(ev.location)}` : null,
+      `SUMMARY:${icsText(ev.title ?? 'Event')}`,
+      ev.description ? `DESCRIPTION:${icsText(String(ev.description))}` : null,
+      ev.location ? `LOCATION:${icsText(String(ev.location))}` : null,
       organizerLine,
       attendeeLine,
       'SEQUENCE:0',
@@ -1431,7 +1469,7 @@ export class EventsService {
             });
           }
         } catch (innerUpdate) {
-          console.error(
+          this.failed(
             'Failed to update attendee rows on recipient copies',
             innerUpdate,
           );
@@ -1450,15 +1488,14 @@ export class EventsService {
             if (!('lighterColor' in base) && lighter)
               base['lighterColor'] = lighter;
             base['rsvp'] = rsvp;
-            base['invitedEmail'] =
-              (base['invitedEmail'] as string | undefined) ?? inv.email;
+            base['invitedEmail'] = base['invitedEmail'] ?? inv.email;
             const nextMeta: Record<string, unknown> = base;
             await this.prisma.event.update({
               where: { id: c.id },
               data: { guests: nextMeta as Prisma.InputJsonValue },
             });
           } catch (inner) {
-            console.error(
+            this.failed(
               'Failed to write RSVP into recipient copy guests JSON',
               inner,
             );
@@ -1466,10 +1503,7 @@ export class EventsService {
         }
       }
     } catch (e) {
-      console.error(
-        'Failed to update recipient copies guests JSON for RSVP',
-        e,
-      );
+      this.failed('Failed to update recipient copies guests JSON for RSVP', e);
     }
 
     // If attendee accepted and the recipient is a registered user, create an
@@ -1545,7 +1579,7 @@ export class EventsService {
                   meetingUrl: ev.meetingUrl ?? undefined,
                   meetingData: ev.meetingData ?? undefined,
                   // store invitation metadata so UI can show lighter bg/stripe
-                  guests: invitationMeta as Prisma.InputJsonValue,
+                  guests: invitationMeta,
                 },
                 select: { id: true },
               });
@@ -1564,17 +1598,9 @@ export class EventsService {
       } catch (err) {
         // Non-fatal: if anything goes wrong creating the recipient copy we still
         // want to treat RSVP as successful. Log for debugging.
-        console.error('Failed to create event copy for recipient on RSVP', err);
+        this.failed('Failed to create event copy for recipient on RSVP', err);
       }
     }
-
-    console.info('RSVP recorded', {
-      token,
-      eventId: inv.eventId,
-      email: inv.email,
-      rsvp,
-      updatedCount: updateResult.count,
-    });
 
     // Mark the original invitation as delivered when the recipient follows the RSVP link.
     // This mirrors the expected test behavior: after a recipient uses the token the
@@ -1585,10 +1611,7 @@ export class EventsService {
         data: { status: 'delivered' },
       });
     } catch (e) {
-      console.error(
-        'Failed to update invitation status to delivered on RSVP',
-        e,
-      );
+      this.failed('Failed to update invitation status to delivered on RSVP', e);
     }
 
     return { ok: true, updatedCount: updateResult.count };
