@@ -46,13 +46,6 @@ export default async function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/*
-          Icon with a build-time version query — avoids calling new Date()
-          on every request which would opt the layout out of static caching.
-          Next.js replaces process.env.NEXT_PUBLIC_BUILD_ID at build time;
-          falls back to 'dev' locally so the icon still loads.
-        */}
-        <link rel="icon" href={`/icon.png?v=${process.env.NEXT_PUBLIC_BUILD_ID ?? 'dev'}`} />
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body
