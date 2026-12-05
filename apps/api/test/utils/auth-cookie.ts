@@ -2,7 +2,8 @@ import jwt from 'jsonwebtoken';
 
 export function makeAuthCookie(params: { userId: string; email: string }) {
   const cookieName = process.env.COOKIE_NAME ?? 'access_token';
-  const secret = process.env.JWT_SECRET ?? 'test-secret';
+  const secret =
+    process.env.JWT_SECRET ?? 'test-secret-that-is-long-enough-for-hs256';
 
   // Must match what JwtCookieGuard expects.
   // Typically at least: sub

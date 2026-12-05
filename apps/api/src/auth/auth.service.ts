@@ -1,7 +1,10 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { demoEvents } from '../demo/demo-seed';
+import { jwtSecret } from './jwt-secret';
 
 type GoogleProfile = {
   sub: string;
@@ -10,8 +13,12 @@ type GoogleProfile = {
   name?: string;
 };
 
+/** Reserved top-level domain: no real mailbox can ever exist here. */
+export const DEMO_EMAIL_DOMAIN = 'demo.invalid';
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private oauth = new OAuth2Client({
     clientId: process.env.GOOGLE_CLIENT_ID,
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
@@ -26,13 +33,15 @@ export class AuthService {
       throw new Error('Missing GOOGLE_CLIENT_ID or GOOGLE_REDIRECT_URI');
     }
     return this.oauth.generateAuthUrl({
-      access_type: 'offline',
+      // No offline access: the app never calls Google again after sign-in,
+      // so it must not hold a refresh token.
       scope: ['openid', 'email', 'profile'],
-      prompt: 'consent',
-      state, // ← the controller passes the random state here
+      prompt: 'select_account',
+      state,
     });
   }
 
+  /** Exchanges the Google code, upserts the user, returns a signed session token. */
   async handleGoogleCallback(code: string) {
     const { tokens } = await this.oauth.getToken(code);
     if (!tokens.id_token)
@@ -68,48 +77,82 @@ export class AuthService {
       },
     });
 
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) throw new Error('Missing JWT_SECRET');
-
-    const token = jwt.sign(
-      {
-        sub: user.id,
-        email: user.email,
-        name: user.name ?? undefined,
-        googleSub,
-      },
-      jwtSecret,
-      { expiresIn: '7d' },
-    );
-
-    return { user, jwt: token };
+    return {
+      user,
+      jwt: this.signSession(user.id, user.email, user.name, '7d'),
+    };
   }
 
-  /** Create or fetch a seeded demo user and issue a JWT for them.
-   * Only intended for non-production demo deployments. */
-  async createDemoToken() {
-    const email = 'demo@calendar-clone.local';
-    const name = 'Demo User';
+  /**
+   * Creates a brand-new demo account for one visit: its own user, its own
+   * calendar and some sample events. Nothing is shared between visitors, the
+   * address is unroutable, and the nightly wipe removes it.
+   */
+  async createDemoSession() {
+    const email = `demo-${randomBytes(9).toString('hex')}@${DEMO_EMAIL_DOMAIN}`;
+    const now = new Date();
 
-    const user = await this.prisma.user.upsert({
-      where: { email },
-      update: {},
-      create: { email, name },
+    const user = await this.prisma.user.create({
+      data: {
+        email,
+        name: 'Demo User',
+        isDemo: true,
+        calendars: {
+          create: {
+            name: 'Personal',
+            color: '#0B57D0',
+            events: {
+              create: demoEvents(now).map((e) => ({
+                title: e.title,
+                startAt: e.startAt,
+                endAt: e.endAt,
+                allDay: false,
+                color: e.color,
+                location: e.location,
+                timeZone: 'UTC',
+              })),
+            },
+          },
+        },
+      },
     });
 
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) throw new Error('Missing JWT_SECRET');
+    return {
+      user,
+      jwt: this.signSession(user.id, user.email, user.name, '1d'),
+    };
+  }
 
-    const token = jwt.sign(
-      {
-        sub: user.id,
-        email: user.email,
-        name: user.name ?? undefined,
-      },
-      jwtSecret,
-      { expiresIn: '7d' },
-    );
+  /**
+   * Deletes the account and everything that identifies it: the user row
+   * cascades to calendars, events, reminders, exceptions and attendees. The
+   * address is also removed from invitations and guest lists on events that
+   * belong to other people, because that is personal data too.
+   */
+  async deleteAccount(userId: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    if (!user) return; // already gone: deleting twice is not an error
 
-    return { user, jwt: token };
+    await this.prisma.$transaction([
+      this.prisma.invitation.deleteMany({ where: { email: user.email } }),
+      this.prisma.eventAttendee.deleteMany({ where: { email: user.email } }),
+      this.prisma.user.delete({ where: { id: userId } }),
+    ]);
+    this.logger.log('account deleted');
+  }
+
+  private signSession(
+    id: string,
+    email: string,
+    name: string | null,
+    expiresIn: '7d' | '1d',
+  ): string {
+    return jwt.sign({ sub: id, email, name: name ?? undefined }, jwtSecret(), {
+      algorithm: 'HS256',
+      expiresIn,
+    });
   }
 }

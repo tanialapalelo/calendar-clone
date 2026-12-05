@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { RemindersService } from './reminders.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
+import { SchedulerLockService } from '../scheduler/scheduler-lock.service';
 
 function uniqueConstraintError() {
   return new Prisma.PrismaClientKnownRequestError('duplicate', {
@@ -20,7 +21,7 @@ describe('RemindersService', () => {
     startAt: new Date('2026-07-19T12:30:00.000Z'),
     endAt: new Date('2026-07-19T13:00:00.000Z'),
     notifications: [{ id: 'n1', method: 'email', amount: 30, unit: 'minutes' }],
-    calendar: { owner: { email: 'owner@example.com' } },
+    calendar: { owner: { email: 'owner@example.com', isDemo: false } },
   };
 
   let service: RemindersService;
@@ -28,7 +29,7 @@ describe('RemindersService', () => {
     event: { findMany: jest.Mock };
     eventReminderDelivery: { create: jest.Mock; deleteMany: jest.Mock };
   };
-  let mailer: { sendReminder: jest.Mock };
+  let mailer: { sendReminder: jest.Mock; hasCapacity: jest.Mock };
 
   beforeEach(async () => {
     prisma = {
@@ -38,13 +39,31 @@ describe('RemindersService', () => {
         deleteMany: jest.fn().mockResolvedValue({}),
       },
     };
-    mailer = { sendReminder: jest.fn().mockResolvedValue(true) };
+    mailer = {
+      sendReminder: jest.fn().mockResolvedValue(true),
+      hasCapacity: jest.fn().mockReturnValue(true),
+    };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         RemindersService,
         { provide: PrismaService, useValue: prisma },
         { provide: MailerService, useValue: mailer },
+        {
+          provide: SchedulerLockService,
+          useValue: {
+            runExclusive: jest.fn(
+              async (
+                _name: string,
+                _lease: number,
+                fn: () => Promise<unknown>,
+              ) => ({
+                ran: true,
+                value: await fn(),
+              }),
+            ),
+          },
+        },
       ],
     }).compile();
 
@@ -76,6 +95,53 @@ describe('RemindersService', () => {
     await service.tick(now);
     expect(prisma.eventReminderDelivery.deleteMany).toHaveBeenCalledWith({
       where: { eventId: 'evt_1', notificationId: 'n1' },
+    });
+  });
+
+  it('does not email demo accounts or placeholder addresses', async () => {
+    prisma.event.findMany.mockResolvedValueOnce([
+      {
+        ...dueEvent,
+        calendar: { owner: { email: 'x@demo.invalid', isDemo: true } },
+      },
+      {
+        ...dueEvent,
+        id: 'evt_2',
+        calendar: { owner: { email: 'g@no-email.local', isDemo: false } },
+      },
+    ]);
+    await service.tick(now);
+    expect(mailer.sendReminder).not.toHaveBeenCalled();
+    expect(prisma.eventReminderDelivery.create).not.toHaveBeenCalled();
+  });
+
+  it('only asks the database for demo-free, bounded, non-empty candidates', async () => {
+    await service.tick(now);
+    const where = prisma.event.findMany.mock.calls[0][0].where;
+    expect(where.calendar).toEqual({ owner: { isDemo: false } });
+    expect(where.startAt.gte).toEqual(now);
+    expect(where.startAt.lte.getTime()).toBeGreaterThan(now.getTime());
+  });
+
+  it('pauses without claiming anything when the daily email limit is reached', async () => {
+    mailer.hasCapacity.mockReturnValue(false);
+    await service.tick(now);
+    expect(prisma.event.findMany).not.toHaveBeenCalled();
+    expect(mailer.sendReminder).not.toHaveBeenCalled();
+  });
+
+  it('reads the next page when a page comes back full', async () => {
+    const full = Array.from({ length: 200 }, (_, i) => ({
+      ...dueEvent,
+      id: `evt_${i}`,
+      notifications: [],
+    }));
+    prisma.event.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce([]);
+    await service.tick(now);
+    expect(prisma.event.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.event.findMany.mock.calls[1][0]).toMatchObject({
+      skip: 1,
+      cursor: { id: 'evt_199' },
     });
   });
 });

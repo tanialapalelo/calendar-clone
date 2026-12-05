@@ -70,6 +70,10 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   }, [range, currentUser]);
 
   useEffect(() => {
+    // Fetch on mount and whenever the visible range changes. refresh() raises
+    // the loading flag synchronously so the skeleton shows while the new range
+    // loads; that is the intended behaviour, not a cascading render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
 

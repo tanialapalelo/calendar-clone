@@ -13,12 +13,15 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { JwtCookieGuard } from '../auth/jwt-cookie.guard';
 import { EventsService } from './events.service';
 import { CreateEventDto } from './dto/create-event.dto';
 import type { RequestWithUser } from '../auth/auth.types';
 import { UpdateEventDto } from './dto/update-event.dto';
+import { CreateInvitationsDto } from './dto/create-invitations.dto';
+import { RsvpDto } from './dto/rsvp.dto';
 
 type RecurrenceScope = 'this' | 'following' | 'all';
 
@@ -111,30 +114,29 @@ export class EventsController {
     return this.events.deleteForUser(userId, id, parseScope(scope));
   }
 
+  /** Emails real people: capped per IP here, per user and globally in the service. */
   @Post(':id/invitations')
   @UseGuards(JwtCookieGuard)
+  @Throttle({ default: { limit: 10, ttl: 60 * 60_000 } })
   async createInvitations(
     @Req() req: RequestWithUser,
     @Param('id') id: string,
-    @Body('emails')
-    emails: Array<string | { email: string; permissions?: unknown }>,
+    @Body() dto: CreateInvitationsDto,
   ) {
-    const userId = req.user!.sub;
-    return this.events.createInvitations(userId, id, emails);
+    return this.events.createInvitations(req.user!.sub, id, dto.emails);
   }
 }
 
+// Public routes: the unguessable token is the credential, so guessing is rate limited.
 @Controller('invitations')
+@Throttle({ default: { limit: 30, ttl: 60_000 } })
 export class InvitationsController {
   constructor(private readonly events: EventsService) {}
 
   @Post(':token/rsvp')
   @HttpCode(200)
-  async rsvp(
-    @Param('token') token: string,
-    @Body('rsvp') rsvp: 'accepted' | 'declined' | 'tentative',
-  ) {
-    return this.events.rsvpByToken(token, rsvp);
+  async rsvp(@Param('token') token: string, @Body() dto: RsvpDto) {
+    return this.events.rsvpByToken(token, dto.rsvp);
   }
 
   @Get(':token/ics')

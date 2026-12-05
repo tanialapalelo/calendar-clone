@@ -1,25 +1,31 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsISO8601,
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   MinLength,
 } from 'class-validator';
+import { IsGuestList, MAX_GUESTS } from './guest-list';
 
 export class UpdateEventDto {
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @MaxLength(200)
   title?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(8000)
   description?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   location?: string;
 
   @IsOptional()
@@ -50,10 +56,12 @@ export class UpdateEventDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   timeZone?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   color?: string;
 
   /**
@@ -61,26 +69,33 @@ export class UpdateEventDto {
    */
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   recurrenceRule?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   recurrenceTimeZone?: string;
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_GUESTS)
+  @IsGuestList()
   guests?: string[];
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(10)
   notifications?: Record<string, unknown>[];
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   visibility?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   busyStatus?: string;
 
   // Meeting-related
@@ -90,10 +105,12 @@ export class UpdateEventDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   meetingProvider?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(2048)
   meetingUrl?: string;
 
   @IsOptional()

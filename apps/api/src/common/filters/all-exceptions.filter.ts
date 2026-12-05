@@ -9,6 +9,7 @@ import {
 import type { Request, Response } from 'express';
 import * as Sentry from '@sentry/node';
 import { STATUS_CODES } from 'http';
+import { sanitizePath } from '../security/sanitize-path';
 
 /**
  * Catches every exception (HTTP and non-HTTP) and returns a consistent
@@ -52,11 +53,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const body = exception.getResponse();
       if (typeof body === 'string') {
         message = body;
-      } else if (
-        body &&
-        typeof body === 'object' &&
-        'message' in body
-      ) {
+      } else if (body && typeof body === 'object' && 'message' in body) {
         const raw = (body as Record<string, unknown>).message;
         message = Array.isArray(raw)
           ? (raw as string[])
@@ -67,15 +64,24 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     const requestId = req.id ?? 'unknown';
-    const path = req.url;
+    // Route only: no query string, no invitation token.
+    const path = sanitizePath(req.url);
     const method = req.method;
     const timestamp = new Date().toISOString();
 
     // Log 5xx as errors with stack; 4xx as warnings (expected, actionable by client)
     if (statusCode >= 500) {
+      // Database errors repeat the submitted values in their message and stack,
+      // so for those only the error type is logged.
+      const detail =
+        exception instanceof Error
+          ? exception.name.startsWith('PrismaClient')
+            ? exception.name
+            : exception.stack
+          : 'non-Error value thrown';
       this.logger.error(
         `[${requestId}] ${method} ${path} → ${statusCode}`,
-        exception instanceof Error ? exception.stack : String(exception),
+        detail,
       );
       // Capture unexpected server errors in Sentry with request context
       Sentry.withScope((scope) => {

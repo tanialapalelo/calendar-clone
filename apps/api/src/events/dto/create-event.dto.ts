@@ -1,24 +1,30 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsISO8601,
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   MinLength,
 } from 'class-validator';
+import { IsGuestList, MAX_GUESTS } from './guest-list';
 
 export class CreateEventDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(200)
   title!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(8000)
   description?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   location?: string;
 
   @IsOptional()
@@ -55,14 +61,17 @@ export class CreateEventDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   timeZone?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   calendarId?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   color?: string;
 
   /**
@@ -71,29 +80,34 @@ export class CreateEventDto {
    */
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   recurrenceRule?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   recurrenceTimeZone?: string;
 
   // Guests can be an array of email strings or objects { email, permissions }
   @IsOptional()
   @IsArray()
-  // Note: more specific per-item validation is done in the service where
-  // runtime shapes are easier to validate. Keep DTO flexible for API clients.
+  @ArrayMaxSize(MAX_GUESTS)
+  @IsGuestList()
   guests?: Array<string | { email: string; permissions?: unknown }>;
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(10)
   notifications?: Record<string, unknown>[];
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   visibility?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   busyStatus?: string;
 
   // Meeting-related (MVP: Jitsi)
@@ -103,10 +117,12 @@ export class CreateEventDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   meetingProvider?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(2048)
   meetingUrl?: string; // optional client-supplied URL (backend will accept but may generate)
 
   @IsOptional()

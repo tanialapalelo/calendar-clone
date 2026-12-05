@@ -30,6 +30,18 @@ describe('RequestIdMiddleware', () => {
     middleware.use(req, res, next);
 
     expect(req.id).toBe('client-supplied-id');
-    expect(setHeader).toHaveBeenCalledWith('X-Request-ID', 'client-supplied-id');
+    expect(setHeader).toHaveBeenCalledWith(
+      'X-Request-ID',
+      'client-supplied-id',
+    );
+  });
+
+  it('ignores an incoming id that is oversized or has odd characters', () => {
+    for (const bad of ['x'.repeat(200), 'a b', 'line\nbreak', '<script>']) {
+      const req: any = { headers: { 'x-request-id': bad } };
+      middleware.use(req, { setHeader: jest.fn() } as any, jest.fn());
+      expect(req.id).not.toBe(bad);
+      expect(req.id).toMatch(/^[A-Za-z0-9._-]{1,64}$/);
+    }
   });
 });

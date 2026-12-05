@@ -1,8 +1,15 @@
-import { IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class CreateCalendarDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   name!: string;
 
   /** Hex color e.g. "#039BE5". Optional — defaults to a system color. */

@@ -45,16 +45,17 @@ export default function LocationAutocomplete(props: {
   // the same value when the parent echoes it back via the `value` prop.
   const selectedValueRef = useRef<string>('');
 
-  // Sync input when parent programmatically changes value
-  useEffect(() => {
-    if (value !== prevValue) {
-      setPrevValue(value);
-      setInput(value);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  // Sync input when parent programmatically changes value. This is React's
+  // documented "adjust state while rendering" pattern, so no effect is needed.
+  if (value !== prevValue) {
+    setPrevValue(value);
+    setInput(value);
+  }
 
-  // Debounced search
+  // Debounced search. The synchronous setState calls below reset the list when
+  // the query is too short or was just selected, so the suggestion popover never
+  // shows stale results; they are cheap and bail out when nothing changes.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     // If the input matches the value we just selected, don't re-trigger a search.
     // This prevents the suggestion list from reappearing when the parent echoes
@@ -165,6 +166,7 @@ export default function LocationAutocomplete(props: {
       }
     };
   }, [input, minLength]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   // Click outside closes suggestions
   useEffect(() => {

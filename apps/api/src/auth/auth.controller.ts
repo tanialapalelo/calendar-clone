@@ -1,107 +1,126 @@
 import {
-  BadRequestException,
+  Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Logger,
   Post,
   Query,
   Req,
   Res,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { randomBytes } from 'crypto';
+import { Throttle } from '@nestjs/throttler';
+import { randomBytes, timingSafeEqual } from 'crypto';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { JwtCookieGuard } from './jwt-cookie.guard';
 import type { AuthUser } from './auth.types';
+import { DeleteAccountDto } from './dto/delete-account.dto';
+import {
+  DEMO_SESSION_TTL_MS,
+  SESSION_TTL_MS,
+  sessionCookieName,
+  sessionCookieOptions,
+} from './session-cookie';
+import { frontendUrl, intFromEnv } from '../common/config/urls';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
+import { PrismaService } from '../prisma/prisma.service';
 
 const STATE_COOKIE = 'oauth_state';
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const HOUR_MS = 60 * 60 * 1000;
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  private readonly logger = new Logger(AuthController.name);
 
-  // Default to 'lax': the final access_token cookie is set by the Next.js
-  // frontend (same-origin), so cross-site SameSite=None is no longer needed.
-  // Lax also avoids the browser requirement that SameSite=None must have Secure.
-  private cookieSameSite(): 'lax' | 'strict' | 'none' {
-    return (process.env.COOKIE_SAME_SITE ?? 'lax') as
-      | 'lax'
-      | 'strict'
-      | 'none';
-  }
+  constructor(
+    private readonly auth: AuthService,
+    private readonly prisma: PrismaService,
+    private readonly limiter: GlobalLimiter,
+  ) {}
 
-  private cookieBaseOptions(path = '/', maxAge?: number) {
-    const opts: Record<string, unknown> = {
+  // The state cookie only has to survive the round trip to Google and back,
+  // and Google's redirect is a top-level navigation, so Lax is enough.
+  private stateCookieOptions(maxAge?: number) {
+    return {
       httpOnly: true,
-      sameSite: this.cookieSameSite(),
+      sameSite: 'lax' as const,
       secure: process.env.NODE_ENV === 'production',
-      domain: process.env.COOKIE_DOMAIN ?? undefined,
-      path,
+      path: '/v1/auth/google/callback',
+      ...(typeof maxAge === 'number' ? { maxAge } : {}),
     };
-    if (typeof maxAge === 'number') opts.maxAge = maxAge;
-    return opts;
   }
 
   @Get('google/start')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   googleStart(@Res() res: Response) {
     // Cryptographically random, URL-safe state
     const state = randomBytes(32).toString('base64url');
-
-    // Persist it in an httpOnly cookie scoped tightly to the callback path
-    res.cookie(
-      STATE_COOKIE,
-      state,
-      this.cookieBaseOptions('/v1/auth/google/callback', STATE_TTL_MS),
-    );
-
-    const url = this.auth.getGoogleAuthUrl(state);
-    return res.redirect(url);
+    res.cookie(STATE_COOKIE, state, this.stateCookieOptions(STATE_TTL_MS));
+    return res.redirect(this.auth.getGoogleAuthUrl(state));
   }
 
   @Get('google/callback')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async googleCallback(
-    @Query('code') code: string,
-    @Query('state') state: string,
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') googleError: string | undefined,
     @Req() req: Request & { cookies: Record<string, string> },
     @Res() res: Response,
   ) {
-    if (!code) throw new BadRequestException('Missing code');
-    if (!state) throw new UnauthorizedException('Missing state');
+    const fail = (reason: string) =>
+      res.redirect(`${frontendUrl()}/login?error=${reason}`);
 
     const expected =
       typeof req.cookies?.[STATE_COOKIE] === 'string'
         ? req.cookies[STATE_COOKIE]
         : undefined;
 
-    // Constant-time-ish compare: both are base64url strings of equal expected length
-    if (!expected || expected.length !== state.length || expected !== state) {
-      throw new UnauthorizedException('Invalid state');
+    // One-shot: clear the state cookie so it can't be replayed
+    res.clearCookie(STATE_COOKIE, this.stateCookieOptions());
+
+    if (googleError) return fail('cancelled'); // user said no at Google
+    if (typeof code !== 'string' || !code) return fail('signin_failed');
+    if (typeof state !== 'string' || !expected || !safeEqual(expected, state)) {
+      return fail('signin_failed');
     }
 
-    // One-shot: clear the state cookie so it can't be replayed
-    res.clearCookie(
-      STATE_COOKIE,
-      this.cookieBaseOptions('/v1/auth/google/callback'),
-    );
-
-    const { jwt } = await this.auth.handleGoogleCallback(code);
-
-    // Redirect to the Next.js callback route which sets the cookie on the
-    // frontend domain. This avoids the cross-domain cookie problem where
-    // Render (api domain) sets a cookie that Vercel (frontend domain) can't read.
-    const webOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:3000';
-    return res.redirect(
-      `${webOrigin}/api/auth/callback?token=${encodeURIComponent(jwt)}`,
-    );
+    try {
+      const { jwt } = await this.auth.handleGoogleCallback(code);
+      // The API and the web app share one host, so the API sets the session
+      // cookie itself. The token never appears in a URL.
+      res.cookie(
+        sessionCookieName(),
+        jwt,
+        sessionCookieOptions(SESSION_TTL_MS),
+      );
+      return res.redirect(`${frontendUrl()}/`);
+    } catch (err: unknown) {
+      // Log the error type only: messages from Google can carry account details.
+      this.logger.warn(
+        `google sign-in failed: ${err instanceof Error ? err.name : 'unknown'}`,
+      );
+      return fail('signin_failed');
+    }
   }
 
   @Post('logout')
-  logout(@Res() res: Response) {
-    const cookieName = process.env.COOKIE_NAME ?? 'access_token';
-    res.clearCookie(cookieName, this.cookieBaseOptions('/'));
-    return res.json({ ok: true });
+  @HttpCode(200)
+  logout(@Res({ passthrough: true }) res: Response) {
+    res.clearCookie(sessionCookieName(), sessionCookieOptions());
+    return { ok: true };
   }
 
   @Get('me')
@@ -110,31 +129,51 @@ export class AuthController {
     return { ok: true, user: req.user };
   }
 
-  @Get('demo')
-  async demoLogin(@Res() res: Response) {
-    // By default the demo endpoint is disabled in production builds for safety.
-    // To explicitly enable demo on a deployed environment set ALLOW_DEMO=true (or 1).
-    const allowDemo =
-      (process.env.ALLOW_DEMO ?? '').toLowerCase() === 'true' ||
-      process.env.ALLOW_DEMO === '1';
+  /**
+   * Starts a private demo session. Every call creates a new account, so it is
+   * an abuse target: limited per IP by the throttler, and globally here (how
+   * many per hour, and how many may exist at once). Always POST, so a link
+   * preview or a crawler can never create accounts by merely fetching a URL.
+   */
+  @Post('demo')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: HOUR_MS } })
+  async demoLogin(@Res({ passthrough: true }) res: Response) {
+    const perHour = intFromEnv('DEMO_MAX_PER_HOUR', 120);
+    const maxActive = intFromEnv('DEMO_MAX_ACTIVE', 500);
 
-    if (process.env.NODE_ENV === 'production' && !allowDemo) {
-      return res.status(404).send('Not found');
+    const active = await this.prisma.user.count({ where: { isDemo: true } });
+    if (
+      active >= maxActive ||
+      !this.limiter.take('demo-create', perHour, HOUR_MS)
+    ) {
+      throw new HttpException(
+        'The demo is busy right now. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
-    const { jwt } = await this.auth.createDemoToken();
-
-    res.setHeader(
-      'Cache-Control',
-      'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+    const { jwt } = await this.auth.createDemoSession();
+    res.cookie(
+      sessionCookieName(),
+      jwt,
+      sessionCookieOptions(DEMO_SESSION_TTL_MS),
     );
-    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Cache-Control', 'no-store');
+    return { ok: true };
+  }
 
-    // Redirect to the Next.js callback route which sets the cookie on the
-    // frontend domain. Same cross-domain fix as the Google OAuth callback.
-    const webOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:3000';
-    return res.redirect(
-      `${webOrigin}/api/auth/callback?token=${encodeURIComponent(jwt)}`,
-    );
+  /** Permanently deletes the signed-in account and its data. */
+  @Delete('account')
+  @UseGuards(JwtCookieGuard)
+  @HttpCode(204)
+  @Throttle({ default: { limit: 5, ttl: HOUR_MS } })
+  async deleteAccount(
+    @Req() req: Request & { user?: AuthUser },
+    @Body() _dto: DeleteAccountDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    await this.auth.deleteAccount(req.user!.sub);
+    res.clearCookie(sessionCookieName(), sessionCookieOptions());
   }
 }
