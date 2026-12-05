@@ -1,0 +1,187 @@
+# Production stack for one host: Postgres, a one-shot migration, the API and the
+# web app. nginx on the host is the only public entry point; it reaches the web
+# and API containers through loopback-only published ports.
+#
+# Always use it through scripts/deploy.sh, which sets APP_TAG, builds the images
+# and checks health. To only validate the file:
+#
+#   docker compose --env-file .env.production.example -f compose.prod.yml config --quiet
+#
+# Network layout
+#   backend  internal, no route to the internet: db, migrate, api
+#   edge     normal bridge with outbound access: api (Brevo, Google), web
+# The database is on backend only and publishes no port.
+
+name: calendar-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '5'
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  init: true
+  logging: *logging
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  db:
+    <<: *service-defaults
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    # The entrypoint starts as root, fixes ownership of the data directory and
+    # then drops to the postgres user, so it needs these four capabilities.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - max_connections=40
+      - -c
+      - work_mem=4MB
+    environment:
+      POSTGRES_USER: calendar
+      POSTGRES_DB: calendar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the env file}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    networks: [backend]
+    mem_limit: 384m
+    pids_limit: 200
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U calendar -d calendar']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # Applies pending migrations, then exits. The API starts only after it succeeds,
+  # so a failed migration stops the deploy and leaves the old API running.
+  migrate:
+    <<: *service-defaults
+    image: ${IMAGE_PREFIX:-calendar}-api:${APP_TAG:-local}
+    restart: 'no'
+    command:
+      - node
+      - node_modules/prisma/build/index.js
+      - migrate
+      - deploy
+      - --schema
+      - prisma/schema.prisma
+    environment:
+      DATABASE_URL: postgresql://calendar:${POSTGRES_PASSWORD}@db:5432/calendar?schema=public
+      HOME: /tmp
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+    mem_limit: 256m
+    pids_limit: 100
+
+  api:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      args:
+        APP_VERSION: ${APP_TAG:-local}
+    image: ${IMAGE_PREFIX:-calendar}-api:${APP_TAG:-local}
+    stop_grace_period: 30s
+    environment:
+      NODE_ENV: production
+      PORT: '3001'
+      HOST: 0.0.0.0
+      APP_VERSION: ${APP_TAG:-local}
+      DATABASE_URL: postgresql://calendar:${POSTGRES_PASSWORD}@db:5432/calendar?schema=public
+      # One public origin: nginx serves the site and proxies /v1/* to this container.
+      WEB_ORIGIN: ${PUBLIC_URL:?set PUBLIC_URL in the env file}
+      FRONTEND_URL: ${PUBLIC_URL}
+      GOOGLE_REDIRECT_URI: ${PUBLIC_URL}/v1/auth/google/callback
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in the env file}
+      COOKIE_NAME: ${COOKIE_NAME:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-300}
+      DEMO_MAX_PER_HOUR: ${DEMO_MAX_PER_HOUR:-120}
+      DEMO_MAX_ACTIVE: ${DEMO_MAX_ACTIVE:-500}
+      DEMO_MAX_AGE_HOURS: ${DEMO_MAX_AGE_HOURS:-24}
+      INVITES_PER_USER_PER_HOUR: ${INVITES_PER_USER_PER_HOUR:-40}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+    ports:
+      - '127.0.0.1:${API_PORT:-3031}:3001'
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend, edge]
+    mem_limit: 384m
+    pids_limit: 200
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  web:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:3001
+    image: ${IMAGE_PREFIX:-calendar}-web:${APP_TAG:-local}
+    # The web container holds no secrets: it renders pages and nothing else.
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+    ports:
+      - '127.0.0.1:${WEB_PORT:-3030}:3000'
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache:uid=1000,gid=1000
+    networks: [edge]
+    mem_limit: 512m
+    pids_limit: 200
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  backend:
+    internal: true
+  edge:
+
+volumes:
+  pgdata:

@@ -1,0 +1,12 @@
+[Unit]
+Description=Nightly calendar database backup
+
+[Timer]
+# 03:15 UTC. The demo accounts are wiped at 03:30 UTC, so the dump is taken just before.
+OnCalendar=*-*-* 03:15:00 UTC
+# If the server was off at that time, run once when it is back.
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

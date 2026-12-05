@@ -1,0 +1,24 @@
+# Keep the build context small and make sure no local secret can end up in an image.
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/.turbo
+.git
+.github
+.claude
+.pnpm-store
+
+# Environment files (real values live only on the server)
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.test.example
+
+# Local state and docs that the images do not need
+docs
+scripts
+deploy
+*.md
+**/*.log
+.DS_Store

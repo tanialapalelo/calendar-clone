@@ -1,0 +1,199 @@
+# nginx site for the calendar app. A TEMPLATE: copy it to
+# /etc/nginx/sites-available/calendar on the server and never edit another
+# site's file. Steps and safety rules: docs/runbooks/server-setup.md.
+#
+# One host serves everything:
+#   /v1/*   the API   (127.0.0.1:3031, API_PORT in the env file)
+#   all else the web  (127.0.0.1:3030, WEB_PORT in the env file)
+# The API sets the login cookie itself, so no second hostname is needed.
+#
+# Names in this file all start with "calclone_" so they cannot clash with the
+# zones, upstreams and variables of other sites on the same nginx.
+#
+# Before enabling it, check that no other site already answers for this host:
+#   grep -R "calendar.madebytl.com" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/
+#
+# TLS: a Cloudflare Origin Certificate that covers calendar.madebytl.com (the
+# wildcard certificate for *.madebytl.com does). The certificate and key stay on
+# the server, key readable by root only. Cloudflare must be in Full (strict)
+# mode for this hostname.
+#
+# Written for nginx 1.24, where HTTP/2 is switched on with `listen 443 ssl http2;`.
+# On nginx 1.25.1 or newer that form still works but prints a deprecation warning.
+#
+# Real client address: scripts/cloudflare-realip.sh writes the trusted
+# Cloudflare ranges, saved as /etc/nginx/snippets/calendar-cloudflare-realip.conf
+# and included below. After that $remote_addr is the visitor, and only requests
+# that really came through Cloudflare are believed.
+#
+# add_header gotcha: a location that defines its own add_header drops every
+# add_header inherited from the server block. Keep add_header at server level.
+
+# ── Rate limits (the apps also limit per route; these are the outer wall) ─────
+# Sign-in, demo and account deletion: a person needs a handful per minute.
+limit_req_zone $binary_remote_addr zone=calclone_auth:10m rate=10r/m;
+# API calls from a signed-in page: bursts of several per second are normal.
+limit_req_zone $binary_remote_addr zone=calclone_api:10m rate=20r/s;
+# Pages and assets.
+limit_req_zone $binary_remote_addr zone=calclone_web:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=calclone_conn:10m;
+
+# ── Upstreams (keep-alive connections to the containers) ──────────────────────
+upstream calclone_web {
+    server 127.0.0.1:3030;
+    keepalive 16;
+}
+upstream calclone_api {
+    server 127.0.0.1:3031;
+    keepalive 16;
+}
+
+# ── Access log without personal data ──────────────────────────────────────────
+# No query string (it can carry tokens), invitation tokens replaced, the last
+# part of the visitor address blanked, no cookies, no user agent, no referrer.
+# (map values can only use NAMED regex captures, hence the calclone_ names.)
+map $remote_addr $calclone_ip {
+    ~^(?<calclone_v4>\d+\.\d+\.\d+)\.\d+$                          "$calclone_v4.0";
+    ~^(?<calclone_v6>[0-9a-fA-F]+:[0-9a-fA-F]*:[0-9a-fA-F]*):.*$      "$calclone_v6::";
+    default                                                          "-";
+}
+map $uri $calclone_path {
+    ~^(?<calclone_p1>/invitations/)[^/]+(?<calclone_r1>.*)$           "${calclone_p1}:token$calclone_r1";
+    ~^(?<calclone_p2>/v1/invitations/)[^/]+(?<calclone_r2>.*)$        "${calclone_p2}:token$calclone_r2";
+    default                                                          $uri;
+}
+log_format calclone '$time_iso8601 $calclone_ip "$request_method $calclone_path" '
+                    '$status $body_bytes_sent $request_time';
+
+# ── Plain HTTP: everything goes to HTTPS ──────────────────────────────────────
+server {
+    listen 80;
+    listen [::]:80;
+    server_name calendar.madebytl.com;
+
+    return 301 https://$host$request_uri;
+}
+
+# ── The site ──────────────────────────────────────────────────────────────────
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name calendar.madebytl.com;
+
+    ssl_certificate     /etc/ssl/cloudflare/madebytl.com.pem;
+    ssl_certificate_key /etc/ssl/cloudflare/madebytl.com.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:calclone_ssl:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    include /etc/nginx/snippets/calendar-cloudflare-realip.conf;
+
+    server_tokens off;
+    access_log /var/log/nginx/calendar.access.log calclone;
+    error_log  /var/log/nginx/calendar.error.log warn;
+
+    # ── Size and time limits ──────────────────────────────────────────────────
+    client_max_body_size    1m;
+    client_body_timeout     15s;
+    client_header_timeout   15s;
+    keepalive_timeout       30s;
+    send_timeout            30s;
+    limit_conn              calclone_conn 40;
+    limit_req_status        429;
+    limit_conn_status       429;
+
+    # ── Compression ───────────────────────────────────────────────────────────
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 512;
+    gzip_proxied any;
+    gzip_vary on;
+    gzip_types text/plain text/css text/javascript application/javascript
+               application/json application/manifest+json image/svg+xml;
+
+    # ── Security headers ──────────────────────────────────────────────────────
+    # HSTS is for this host only (no includeSubDomains, no preload): other sites
+    # on madebytl.com are not affected by it. The Content-Security-Policy is set
+    # by the apps themselves (the web app adds a fresh nonce to every page).
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+
+    # ── What every proxied request carries upstream ───────────────────────────
+    # These are inherited by the locations below, which therefore must not set
+    # any proxy_set_header of their own.
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # Overwritten, never appended: a visitor cannot smuggle in their own value.
+    # $remote_addr is the real visitor address (real_ip above).
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header CF-Connecting-IP $remote_addr;
+    proxy_redirect off;
+    proxy_connect_timeout 5s;
+    proxy_send_timeout    30s;
+    proxy_read_timeout    30s;
+    # The apps send these headers already; hide theirs so each appears once.
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header X-Frame-Options;
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header Permissions-Policy;
+    proxy_hide_header X-Powered-By;
+
+    # ── Error pages written by nginx itself ───────────────────────────────────
+    error_page 429 @calclone_slow_down;
+    error_page 502 503 504 @calclone_unavailable;
+    location @calclone_slow_down {
+        default_type text/plain;
+        return 429 "Too many requests. Please wait a moment and try again.\n";
+    }
+    location @calclone_unavailable {
+        default_type text/plain;
+        return 503 "The calendar is restarting. Please try again in a minute.\n";
+    }
+
+    # ── Hidden files are never served ─────────────────────────────────────────
+    location ~ /\. {
+        return 404;
+    }
+
+    # ── API ───────────────────────────────────────────────────────────────────
+    # Readiness checks the database, so it is not for the public: only the host
+    # itself (deploy script, monitoring on this server) may call it. The plain
+    # /v1/health below stays public for uptime monitors.
+    location = /v1/health/ready {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://calclone_api;
+    }
+
+    # Sign-in start and callback, demo accounts, account deletion: strict limit.
+    # (/v1/auth/me runs on every page load and is deliberately not in this list.)
+    location ~ ^/v1/auth/(google/(start|callback)|demo|account)$ {
+        limit_req zone=calclone_auth burst=10 nodelay;
+        proxy_pass http://calclone_api;
+    }
+
+    location /v1/ {
+        limit_req zone=calclone_api burst=40 nodelay;
+        proxy_pass http://calclone_api;
+    }
+
+    # ── Web app ───────────────────────────────────────────────────────────────
+    # Built assets: many files per page, fingerprinted, so no request limit.
+    location /_next/static/ {
+        proxy_pass http://calclone_web;
+    }
+
+    location / {
+        limit_req zone=calclone_web burst=60 nodelay;
+        proxy_pass http://calclone_web;
+    }
+}
