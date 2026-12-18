@@ -26,6 +26,13 @@ function useDebounce<T>(value: T, delay: number): T {
   return debounced;
 }
 
+/** An all-day event has no time of day to show ("00:00" would be wrong). */
+export function formatSearchResultWhen(ev: CalendarEvent): string {
+  if (ev.allDay)
+    return `${format(new Date(`${(ev.startDate ?? ev.start).slice(0, 10)}T12:00:00`), 'MMM d, yyyy')} · All day`;
+  return format(new Date(ev.start), 'MMM d, yyyy · HH:mm');
+}
+
 function SearchBar(props: { onPick: (ev: CalendarEvent, rect: DOMRect) => void }) {
   const { onPick } = props;
   const [query, setQuery] = useState('');
@@ -124,9 +131,7 @@ function SearchBar(props: { onPick: (ev: CalendarEvent, rect: DOMRect) => void }
                   <p className="truncate text-sm font-medium text-[var(--gcal-text-muted,#70757a)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] dark:text-gray-300 dark:hover:bg-gray-700">
                     {ev.title}
                   </p>
-                  <p className="text-xs text-gray-400">
-                    {format(new Date(ev.start), 'MMM d, yyyy · HH:mm')}
-                  </p>
+                  <p className="text-xs text-gray-400">{formatSearchResultWhen(ev)}</p>
                 </div>
               </button>
             ))}
