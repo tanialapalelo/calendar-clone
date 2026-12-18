@@ -42,6 +42,32 @@ import { applyExceptionToInstance } from './recurrence/exceptions';
 import { expandRecurringMaster, masterToInstance } from './recurrence/expand';
 import type { RecurrenceScope } from './recurrence/scope';
 
+/** Escapes LIKE wildcards so a search for "100%" or "_" matches those characters. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+type GuestEntry = string | { email: string; permissions?: unknown };
+
+/**
+ * One entry per address: trimmed and lower-cased (addresses are not case
+ * sensitive in practice, and registered users are stored lower-case), so the
+ * same person typed twice is mailed once.
+ */
+function uniqueGuests(guests: GuestEntry[]): GuestEntry[] {
+  const seen = new Set<string>();
+  const out: GuestEntry[] = [];
+  for (const guest of guests) {
+    const email = (typeof guest === 'string' ? guest : guest.email)
+      .trim()
+      .toLowerCase();
+    if (seen.has(email)) continue;
+    seen.add(email);
+    out.push(typeof guest === 'string' ? email : { ...guest, email });
+  }
+  return out;
+}
+
 @Injectable()
 export class EventsService {
   private readonly logger = new Logger(EventsService.name);
@@ -147,13 +173,14 @@ export class EventsService {
     limit = 20,
   ): Promise<EventInstance[]> {
     if (!query.trim()) return [];
+    const needle = escapeLike(query);
     const events = await this.prisma.event.findMany({
       where: {
         calendar: { ownerId: userId },
         OR: [
-          { title: { contains: query, mode: 'insensitive' } },
-          { description: { contains: query, mode: 'insensitive' } },
-          { location: { contains: query, mode: 'insensitive' } },
+          { title: { contains: needle, mode: 'insensitive' } },
+          { description: { contains: needle, mode: 'insensitive' } },
+          { location: { contains: needle, mode: 'insensitive' } },
         ],
       },
       orderBy: { startAt: 'desc' },
@@ -1105,9 +1132,10 @@ export class EventsService {
   async createInvitations(
     userId: string,
     eventId: string,
-    emails: Array<string | { email: string; permissions?: unknown }>,
+    requested: Array<string | { email: string; permissions?: unknown }>,
     expiresDays = 7,
   ) {
+    const emails = uniqueGuests(requested);
     // Ensure event exists and user is owner
     const ev = await this.prisma.event.findFirst({
       where: { id: eventId },
