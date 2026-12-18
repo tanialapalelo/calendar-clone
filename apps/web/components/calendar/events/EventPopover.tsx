@@ -5,6 +5,7 @@ import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellIcon,
   CalendarIcon,
+  MapPinIcon,
   PencilIcon,
   Trash2Icon,
   UsersIcon,
@@ -321,11 +322,18 @@ export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDel
             </div>
           )}
 
+          {!editing && event.location && (
+            <div className="my-2 flex min-w-0 items-start gap-3">
+              <MapPinIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
+              <div className="min-w-0 text-sm break-words">{event.location}</div>
+            </div>
+          )}
+
           {guestCount > 0 && (
             <div className="flex min-w-0 items-start gap-3">
               <UsersIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
               <div className="flex items-center gap-2 text-sm">
-                <span>{guestCount} guests</span>
+                <span>{guestCount === 1 ? '1 guest' : `${guestCount} guests`}</span>
               </div>
             </div>
           )}

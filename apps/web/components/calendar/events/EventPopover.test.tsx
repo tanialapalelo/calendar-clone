@@ -70,4 +70,18 @@ describe('EventPopover', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Delete event' })).toBeTruthy();
   });
+
+  it('shows where the event is', () => {
+    render(
+      <EventPopover
+        open
+        anchorRect={anchor}
+        event={{ ...event, location: 'Room 4' }}
+        onClose={vi.fn()}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Room 4')).toBeTruthy();
+  });
 });

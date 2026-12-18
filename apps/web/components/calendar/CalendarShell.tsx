@@ -68,6 +68,16 @@ export function CalendarShell(props: {
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
 
+  // Escape closes the phone drawer.
+  useEffect(() => {
+    if (!isMobile || !sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobile, sidebarOpen]);
+
   const onToday = () => onChangeDate(new Date());
 
   const onPrev = () => {
@@ -129,6 +139,8 @@ export function CalendarShell(props: {
         */}
         <aside
           aria-hidden={!sidebarOpen}
+          // Collapsed means out of the tab order too, not just out of sight.
+          inert={!sidebarOpen}
           className={[
             // Phones use the drawer below instead of this inline sidebar.
             'hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-in-out sm:block',
@@ -146,11 +158,11 @@ export function CalendarShell(props: {
         </aside>
 
         {/*
-          DESKTOP COLLAPSED FAB — only thing with z-index.
-          Floats above the main calendar at the top-left, matching Google.
+          DESKTOP COLLAPSED CREATE BUTTON — a narrow rail beside the calendar, so
+          it never sits on top of the first column of the grid.
         */}
         {!sidebarOpen && (
-          <div className="absolute top-3 left-3 z-30 hidden sm:block">
+          <div className="hidden shrink-0 p-3 sm:block">
             <CreateMenu collapsed onSelect={(kind) => onCreateEvent(date, kind)} />
           </div>
         )}
@@ -169,6 +181,7 @@ export function CalendarShell(props: {
         */}
         <aside
           aria-hidden={!sidebarOpen}
+          inert={!sidebarOpen}
           className={[
             'fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] transform overflow-y-auto bg-[#F8FAFD] shadow-xl transition-transform duration-200 ease-in-out sm:hidden dark:bg-gray-900',
             sidebarOpen ? 'translate-x-0' : '-translate-x-full',

@@ -66,6 +66,8 @@ function SearchBar(props: { onPick: (ev: CalendarEvent, rect: DOMRect) => void }
         <SearchIcon size={15} className="shrink-0 text-gray-500" />
         <input
           type="search"
+          name="q"
+          autoComplete="off"
           aria-label="Search events"
           placeholder="Search events"
           value={query}

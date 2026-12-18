@@ -38,14 +38,27 @@ export function RecurrenceScopeModal(props: {
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4">
-      <div ref={dialogRef} className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-        <div className="text-2xl font-semibold text-gray-900">{title}</div>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="recurrence-scope-title"
+        className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+      >
+        <div id="recurrence-scope-title" className="text-2xl font-semibold text-gray-900">
+          {title}
+        </div>
 
-        <div className="mt-6 space-y-4 text-gray-800">
+        <div
+          role="radiogroup"
+          aria-labelledby="recurrence-scope-title"
+          className="mt-6 space-y-4 text-gray-800"
+        >
           <label className="flex items-center gap-3">
             <input
               type="radio"
               name="rec-scope"
+              autoFocus
               checked={scope === 'this'}
               onChange={() => setScope('this')}
             />
