@@ -493,7 +493,7 @@ export function EventFullscreenForm({
   const addNotification = () => {
     const id = crypto.randomUUID();
     const defaultUnit: NotificationItem['unit'] = 'minutes';
-    const defaultMethod = notificationOption[0]?.value ?? 'notification';
+    const defaultMethod = notificationOption[0]?.value ?? 'email';
     setNotifications((prev) => [
       ...prev,
       { id, method: defaultMethod, amount: 30, unit: defaultUnit },
@@ -781,21 +781,28 @@ export function EventFullscreenForm({
                   </div>
                   <div className="flex-1 space-y-2">
                     {notifications.map((n) => (
-                      <div key={n.id} className="flex items-center gap-2">
+                      <div key={n.id} className="flex flex-wrap items-center gap-2">
                         <select
+                          aria-label="Reminder type"
                           className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                           value={n.method}
                           onChange={(e) => updateNotification(n.id, { method: e.target.value })}
                         >
-                          {notificationOption.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
+                          {notificationOption
+                            // Offer the popup kind only to a reminder that already is one.
+                            .filter(
+                              (o) => o.value !== 'notification' || n.method === 'notification',
+                            )
+                            .map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
                         </select>
 
                         <input
                           type="number"
+                          aria-label="Reminder amount"
                           min={1}
                           max={40320}
                           value={n.amount}
@@ -806,6 +813,7 @@ export function EventFullscreenForm({
                         />
 
                         <select
+                          aria-label="Reminder unit"
                           value={n.unit}
                           className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                           onChange={(e) =>
