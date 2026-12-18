@@ -186,9 +186,9 @@ export default function CalendarPageClient() {
         <div className="fixed top-0 left-0 z-[100] h-0.5 w-full animate-pulse bg-[#0B57D0]" />
       )}
 
-      {/* Warm-up banner: shown when the API takes > 6 s to respond.
-          Render free tier cold-starts take 30–90 s. Without this, users
-          see a silent skeleton and may assume the app is broken. */}
+      {/* Slow-load banner: shown when the API takes > 6 s to respond, so a long
+          wait on a slow connection or a restarting server is not a silent
+          skeleton that looks broken. */}
       {isApiSlow && (
         <div
           role="status"
@@ -215,7 +215,7 @@ export default function CalendarPageClient() {
               d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 100 16v-4l-3 3 3 3v-4a8 8 0 01-8-8z"
             />
           </svg>
-          <span>API is starting up — this takes up to 60 s on the free tier. Hang tight!</span>
+          <span>Still loading your calendar. This is taking longer than usual.</span>
         </div>
       )}
       <CalendarShell

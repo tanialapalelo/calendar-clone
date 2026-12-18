@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
 import { addDays, addMinutes, format, parseISO } from 'date-fns';
 import { KeyboardEvent, useMemo, useState } from 'react';
 import { toLocalDateTimeInputValue } from '@/lib/date';
@@ -151,7 +152,7 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     const payload: CalendarEvent = {
       id: crypto.randomUUID(),
       calendarId: calendarId,
-      title,
+      title: titleForSave(title),
       allDay,
       guests: mappedGuests,
       // compact form: we only have a plain location string and a minimal set of fields
@@ -264,6 +265,7 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
           className="w-full rounded border px-3 py-2 text-sm"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={MAX_TITLE_LENGTH}
           placeholder="Add title"
           autoFocus
         />

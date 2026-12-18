@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
 import { addDays, format, isValid, parseISO, subDays } from 'date-fns';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { startOfDayDefaultHour, toLocalDateTimeInputValue } from '@/lib/date';
@@ -502,7 +503,7 @@ export function EventFullscreenForm({
     const payload: CalendarEvent = {
       id: crypto.randomUUID(),
       calendarId: calendarId,
-      title,
+      title: titleForSave(title),
       allDay,
       // If guestPermissions selected, attach permissions per-guest; otherwise send simple strings
       guests: guests.length
@@ -611,6 +612,7 @@ export function EventFullscreenForm({
           className="min-w-0 flex-1 border-b bg-transparent text-xl text-gray-900 placeholder-gray-400 focus:border-[#0B57D0] focus:outline-none dark:text-gray-100"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={MAX_TITLE_LENGTH}
           placeholder="Add title"
           autoFocus
         />
