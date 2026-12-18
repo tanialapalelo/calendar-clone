@@ -14,6 +14,8 @@ import {
 } from '@/lib/api/events';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { ApiError } from '@/lib/api/client';
+import { getInstanceId, updateTargetId } from '@/lib/events/target-id';
+import { isTimeZone } from '@/lib/events/zoned-time';
 
 // ---------------------------------------------------------------------------
 // Helpers for recurring event ID resolution
@@ -28,15 +30,6 @@ function getMasterIdFromInstanceId(id: string): string | null {
   return id.slice(0, at);
 }
 
-/** Get the virtual instance ID for a recurring event instance. */
-function getInstanceId(event: CalendarEvent): string | null {
-  if (event.id.includes('@')) return event.id;
-  if (event.recurringEventId && event.originalStartAt) {
-    return `${event.recurringEventId}@${event.originalStartAt}`;
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
@@ -47,6 +40,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // silent=true skips the skeleton (used after CRUD so the grid doesn't flash)
   const refresh = useCallback(
@@ -55,15 +49,19 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       try {
         const data = await listEvents(range);
         setUnauthorized(false);
+        setLoadFailed(false);
         const email = currentUser.status === 'authenticated' ? currentUser.user.email : undefined;
         setEvents(data.map((e) => apiEventToCalendarEvent(e, email)));
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setUnauthorized(true);
+          setLoadFailed(false);
           setEvents([]);
         } else {
           console.error('[useEventsApi] listEvents failed:', err);
           setUnauthorized(false);
+          // Say so: an empty grid after a failed load looks like "no events".
+          setLoadFailed(true);
         }
       } finally {
         if (!opts?.silent) setLoading(false);
@@ -106,8 +104,11 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   };
 
   const addEvent = useCallback(
-    async (evt: CalendarEvent, opts?: { silent?: boolean }) => {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    async (evt: CalendarEvent, opts?: { silent?: boolean; refresh?: boolean }) => {
+      // An imported event that names its zone keeps it; otherwise the browser's.
+      const tz = isTimeZone(evt.timeZone)
+        ? evt.timeZone
+        : Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (!opts?.silent) setMutating(true);
       try {
         await createEvent({
@@ -115,8 +116,8 @@ export function useEventsApi(range: { from: Date; to: Date }) {
           startAt: evt.start,
           endAt: evt.end,
           allDay: evt.allDay,
-          startDate: evt.allDay ? evt.start.slice(0, 10) : undefined,
-          endDate: evt.allDay ? evt.end.slice(0, 10) : undefined,
+          startDate: evt.allDay ? (evt.startDate ?? evt.start.slice(0, 10)) : undefined,
+          endDate: evt.allDay ? (evt.endDate ?? evt.end.slice(0, 10)) : undefined,
           description: evt.description,
           location: evt.location,
           color: evt.color,
@@ -133,7 +134,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
           meetingUrl: evt.meetingUrl ?? undefined,
           meetingData: evt.meetingData ?? undefined,
         });
-        await refresh({ silent: true });
+        if (opts?.refresh !== false) await refresh({ silent: true });
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
         throw err;
@@ -152,7 +153,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       try {
         for (const evt of evts) {
           try {
-            await addEvent(evt, { silent: true });
+            await addEvent(evt, { silent: true, refresh: false });
           } catch {
             failed++;
           }
@@ -169,13 +170,8 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   const updateEventById = useCallback(
     async (next: CalendarEvent, scope?: RecurrenceScope) => {
       setMutating(true);
-      const isInstance = !!next.isRecurringInstance && !!next.recurringEventId;
-      const masterId = next.recurringEventId ?? getMasterIdFromInstanceId(next.id) ?? next.id;
-      const instanceId = getInstanceId(next) ?? next.id;
-      // For "this" or "following" scopes on instances, use the instance ID.
-      // For "all" scope or non-recurring, use the master/regular ID.
-      const targetId =
-        isInstance && scope && scope !== 'all' ? instanceId : isInstance ? masterId : next.id;
+      // An occurrence is addressed as itself for every scope (see updateTargetId).
+      const targetId = updateTargetId(next, getInstanceId(next));
 
       try {
         await updateEvent(
@@ -185,8 +181,8 @@ export function useEventsApi(range: { from: Date; to: Date }) {
             startAt: next.start,
             endAt: next.end,
             allDay: next.allDay,
-            startDate: next.allDay ? next.start.slice(0, 10) : undefined,
-            endDate: next.allDay ? next.end.slice(0, 10) : undefined,
+            startDate: next.allDay ? (next.startDate ?? next.start.slice(0, 10)) : undefined,
+            endDate: next.allDay ? (next.endDate ?? next.end.slice(0, 10)) : undefined,
             description: next.description ?? '',
             location: next.location ?? '',
             color: next.color,
@@ -254,6 +250,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       loading,
       mutating,
       unauthorized,
+      loadFailed,
       refresh,
       addEvent,
       importEvents,
@@ -265,6 +262,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       loading,
       mutating,
       unauthorized,
+      loadFailed,
       refresh,
       addEvent,
       importEvents,

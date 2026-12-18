@@ -43,6 +43,9 @@ export function computeDueReminders(
     if (!isNotificationItem(raw) || raw.method !== 'email') continue;
 
     const anchorTime = raw.anchor === 'end' ? event.endAt : event.startAt;
+    // A reminder is "N before" its anchor. Once the anchor has passed there is
+    // nothing left to be reminded of, so a late tick must not send it.
+    if (now.getTime() > anchorTime.getTime()) continue;
     const dueAt = new Date(
       anchorTime.getTime() - raw.amount * UNIT_MS[raw.unit],
     );

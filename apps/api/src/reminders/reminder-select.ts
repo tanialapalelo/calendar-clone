@@ -7,6 +7,10 @@ export const REMINDER_CANDIDATE_SELECT = {
   location: true,
   startAt: true,
   endAt: true,
+  allDay: true,
+  startDate: true,
+  endDate: true,
+  timeZone: true,
   notifications: true,
   calendar: { select: { owner: { select: { email: true, isDemo: true } } } },
 } satisfies Prisma.EventSelect;

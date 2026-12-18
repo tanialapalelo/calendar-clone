@@ -1,6 +1,10 @@
+import { fromZonedTime } from 'date-fns-tz';
+import { toLocalNaiveInTz } from '../events/recurrence/date-utils';
+
 /**
  * Sample events for a fresh demo account, built around "now" so the demo
  * always looks alive. Pure: the caller decides where they are stored.
+ * Times are wall-clock times in `timeZone` (the visitor's own zone).
  */
 export type DemoEvent = {
   title: string;
@@ -12,15 +16,29 @@ export type DemoEvent = {
 };
 
 const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 
-function atHour(base: Date, dayOffset: number, hour: number): Date {
-  const d = new Date(base.getTime() + dayOffset * DAY);
-  d.setUTCHours(hour, 0, 0, 0);
-  return d;
+/**
+ * `hour` o'clock, `dayOffset` days from today, as a wall-clock time in `tz`.
+ * Today is the visitor's local date, and the hour is local too: a standup at
+ * "09:00 UTC" would show up at 4 pm in Jakarta and 1 am in Los Angeles.
+ */
+function atHour(now: Date, dayOffset: number, hour: number, tz: string): Date {
+  const today = toLocalNaiveInTz(now, tz);
+  return fromZonedTime(
+    new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() + dayOffset,
+      hour,
+      0,
+      0,
+      0,
+    ),
+    tz,
+  );
 }
 
-export function demoEvents(now: Date): DemoEvent[] {
+export function demoEvents(now: Date, timeZone = 'UTC'): DemoEvent[] {
   const ev = (
     title: string,
     dayOffset: number,
@@ -30,8 +48,10 @@ export function demoEvents(now: Date): DemoEvent[] {
     location?: string,
   ): DemoEvent => ({
     title,
-    startAt: atHour(now, dayOffset, hour),
-    endAt: new Date(atHour(now, dayOffset, hour).getTime() + hours * HOUR),
+    startAt: atHour(now, dayOffset, hour, timeZone),
+    endAt: new Date(
+      atHour(now, dayOffset, hour, timeZone).getTime() + hours * HOUR,
+    ),
     color,
     ...(location ? { location } : {}),
   });

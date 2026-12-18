@@ -1,3 +1,4 @@
+import { formatEventWhen } from './format-when';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Event } from '@prisma/client';
 import { frontendUrl, intFromEnv } from '../common/config/urls';
@@ -125,14 +126,32 @@ export class MailerService {
     const rsvpUrl = `${frontend}/invitations/${encodeURIComponent(token)}`;
     const icsUrl = `${frontend}/v1/invitations/${encodeURIComponent(token)}/ics`;
     const title = oneLine(ev.title ?? 'Event');
+    // The invitation is the only place an invitee reads when and where it is.
+    const when =
+      ev.startAt && ev.endAt
+        ? formatEventWhen({
+            startAt: ev.startAt,
+            endAt: ev.endAt,
+            allDay: ev.allDay,
+            startDate: ev.startDate,
+            endDate: ev.endDate,
+            timeZone: ev.timeZone,
+          })
+        : null;
+    const where = ev.location ? oneLine(ev.location) : null;
 
     const text =
       `You're invited to ${title}\n\n` +
+      (when ? `When: ${when}\n` : '') +
+      (where ? `Where: ${where}\n` : '') +
+      (when || where ? '\n' : '') +
       `Respond: ${rsvpUrl}\n\n` +
       `Download calendar file: ${icsUrl}`;
 
     const html =
       `<p>You're invited to <strong>${escapeHtml(title)}</strong>.</p>` +
+      (when ? `<p>When: ${escapeHtml(when)}</p>` : '') +
+      (where ? `<p>Where: ${escapeHtml(where)}</p>` : '') +
       `<p><a href="${escapeHtml(rsvpUrl)}">Respond to this invitation</a></p>` +
       `<p>If your mail client doesn't add the event automatically, ` +
       `<a href="${escapeHtml(icsUrl)}">download the .ics file</a>.</p>`;
@@ -152,6 +171,10 @@ export class MailerService {
       title: string;
       startAt: Date;
       endAt: Date;
+      allDay?: boolean | null;
+      startDate?: Date | null;
+      endDate?: Date | null;
+      timeZone?: string | null;
       location: string | null;
     },
     toEmail: string,
@@ -162,19 +185,19 @@ export class MailerService {
 
     const anchorLabel = notification.anchor === 'end' ? 'ends' : 'starts';
     const whenLabel = `${notification.amount} ${notification.unit} before it ${anchorLabel}`;
-    const startLabel = event.startAt.toISOString();
+    const startLabel = formatEventWhen(event);
     const title = oneLine(event.title);
 
     const text =
       `${title}\n\n` +
-      `Starts: ${startLabel}\n` +
+      `When: ${startLabel}\n` +
       (event.location ? `Location: ${oneLine(event.location)}\n` : '') +
       `\nThis reminder was scheduled for ${whenLabel}.\n\n` +
       `View event: ${eventUrl}`;
 
     const html =
       `<p><strong>${escapeHtml(title)}</strong></p>` +
-      `<p>Starts: ${escapeHtml(startLabel)}</p>` +
+      `<p>When: ${escapeHtml(startLabel)}</p>` +
       (event.location
         ? `<p>Location: ${escapeHtml(oneLine(event.location))}</p>`
         : '') +

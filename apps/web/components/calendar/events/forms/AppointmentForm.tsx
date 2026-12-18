@@ -1,8 +1,10 @@
 'use client';
 
-import { addDays, addMinutes } from 'date-fns';
+import { addMinutes } from 'date-fns';
 import { useMemo, useState } from 'react';
 import { toLocalDateTimeInputValue } from '@/lib/date';
+import { allDayFields } from '@/lib/events/all-day';
+import { titleForSave } from '@/lib/events/title';
 
 function startOfDayLocal(d: Date) {
   const dt = new Date(d);
@@ -20,7 +22,8 @@ export function AppointmentForm({ initialDate, onClose, onCreate }: Props) {
   const initialStart = useMemo(() => new Date(initialDate), [initialDate]);
   const initialEnd = useMemo(() => addMinutes(new Date(initialDate), 60), [initialDate]);
   const defaultStart = useMemo(() => startOfDayLocal(initialStart), [initialStart]);
-  const defaultEnd = useMemo(() => addDays(startOfDayLocal(initialEnd), 1), [initialEnd]);
+  // The last day, inclusive: a new all-day appointment lasts one day.
+  const defaultEnd = useMemo(() => startOfDayLocal(initialEnd), [initialEnd]);
 
   const [title, setTitle] = useState('');
   const [start, setStart] = useState(toLocalDateTimeInputValue(defaultStart));
@@ -29,22 +32,14 @@ export function AppointmentForm({ initialDate, onClose, onCreate }: Props) {
   const [showTime, setShowTime] = useState(false);
 
   function submit() {
-    let startDate: Date;
-    let endDate: Date;
-    if (allDay) {
-      const s = startOfDayLocal(new Date(start));
-      startDate = s;
-      endDate = addDays(s, 1); // exclusive end at next midnight
-    } else {
-      startDate = new Date(start);
-      endDate = new Date(end);
-    }
+    const when = allDay
+      ? allDayFields(start.slice(0, 10), end.slice(0, 10))
+      : { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
 
     onCreate({
       id: crypto.randomUUID(),
-      title,
-      start: startDate.toISOString(),
-      end: endDate.toISOString(),
+      title: titleForSave(title),
+      ...when,
       allDay,
       isAppointment: true,
       color: '#0B57D0',
@@ -109,10 +104,8 @@ export function AppointmentForm({ initialDate, onClose, onCreate }: Props) {
               className="rounded-full border px-3 py-1 text-sm hover:bg-gray-100 dark:hover:bg-[var(--color-gray-700)]"
               onClick={() => {
                 // revert to all-day
-                const s = startOfDayLocal(new Date(start));
-                const e = addDays(startOfDayLocal(new Date(end)), 1);
-                setStart(toLocalDateTimeInputValue(s));
-                setEnd(toLocalDateTimeInputValue(e));
+                setStart(toLocalDateTimeInputValue(startOfDayLocal(new Date(start))));
+                setEnd(toLocalDateTimeInputValue(startOfDayLocal(new Date(end))));
                 setAllDay(true);
                 setShowTime(false);
               }}

@@ -37,6 +37,10 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         return;
       }
 
+      // Skip while a modal dialog is open: its own keys come first, and the
+      // calendar behind it must not change under the person typing in it.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
       // Skip modifier key combos (ctrl/cmd/alt shortcuts are reserved by browser/OS)
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 

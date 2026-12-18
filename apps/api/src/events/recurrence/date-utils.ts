@@ -1,5 +1,5 @@
 import { addDays } from 'date-fns';
-import { toZonedTime } from 'date-fns-tz';
+import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -73,4 +73,31 @@ export function localMidnightNaiveFromUtcInstant(
 ): Date {
   const z = toZonedTime(utcInstant, tz);
   return new Date(z.getFullYear(), z.getMonth(), z.getDate(), 0, 0, 0, 0);
+}
+
+/**
+ * The calendar date of `base` with the wall-clock time of `timeSource`, both
+ * read in `tz`. Applying a time of day to a series has to be done in the
+ * event's own zone: copying the UTC time of day would shift every occurrence
+ * on the other side of a daylight-saving change by an hour.
+ */
+export function withLocalTimeOfDay(
+  base: Date,
+  timeSource: Date,
+  tz: string,
+): Date {
+  const b = toLocalNaiveInTz(base, tz);
+  const t = toLocalNaiveInTz(timeSource, tz);
+  return fromZonedTime(
+    new Date(
+      b.getFullYear(),
+      b.getMonth(),
+      b.getDate(),
+      t.getHours(),
+      t.getMinutes(),
+      t.getSeconds(),
+      t.getMilliseconds(),
+    ),
+    tz,
+  );
 }

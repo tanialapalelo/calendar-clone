@@ -78,6 +78,7 @@ export function apiEventToCalendarEvent(ev: ApiEvent, currentUserEmail?: string)
     description: ev.description ?? undefined,
     location: ev.location ?? undefined,
     recurrence: ev.recurrenceRule ?? null,
+    timeZone: ev.recurrenceTimeZone ?? ev.timeZone ?? undefined,
     // If the backend stored invitation metadata (recipient copy), prefer
     // the lighterColor provided there so the recipient sees a softer background.
     color: lighterColor ?? ev.color ?? '#0B57D0',

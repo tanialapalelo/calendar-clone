@@ -28,6 +28,10 @@ describe('DemoButton', () => {
     expect(url).toBe('/v1/auth/demo');
     expect((init as RequestInit).method).toBe('POST');
     expect((init as RequestInit).credentials).toBe('include');
+    // The sample events are laid out in the visitor's own time zone.
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
   });
 

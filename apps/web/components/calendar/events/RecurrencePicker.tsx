@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RRule, type Weekday } from 'rrule';
 import { format, isValid } from 'date-fns';
 import { CustomRecurrenceDialog } from './CustomRecurrenceDialog';
@@ -38,11 +38,12 @@ export default function RecurrencePicker(props: {
           weekdayList.some((bw) => bw.weekday === w.weekday),
         );
 
+      // parseString gives a bare number for a single BYMONTHDAY, an array for several.
+      const monthDays = ([] as number[]).concat(opts.bymonthday ?? []);
       const isMonthlySameDay =
         opts.freq === RRule.MONTHLY &&
-        Array.isArray(opts.bymonthday) &&
-        opts.bymonthday.length === 1 &&
-        opts.bymonthday[0] === startDate.getDate();
+        monthDays.length === 1 &&
+        monthDays[0] === startDate.getDate();
 
       const isYearly = opts.freq === RRule.YEARLY;
 
@@ -69,6 +70,37 @@ export default function RecurrencePicker(props: {
       sd.getMilliseconds(),
     );
   }
+
+  // "Weekly on Wednesday" and "Monthly on the 23rd" are written into the rule
+  // (BYDAY, BYMONTHDAY). When the start date moves, the label follows it, so the
+  // rule has to as well, or the event would not fall on its own first day.
+  const startTime = startDate && isValid(startDate) ? startDate.getTime() : null;
+  const currentRule = value?.rrule ?? null;
+  useEffect(() => {
+    if (startTime === null) return;
+    const start = new Date(startTime);
+    let next: string | null = null;
+    if (preset === 'weekly') {
+      next = new RRule({
+        freq: RRule.WEEKLY,
+        byweekday: [jsDayToRRule[start.getDay()]],
+      }).toString();
+    } else if (preset === 'monthly') {
+      next = new RRule({ freq: RRule.MONTHLY, bymonthday: start.getDate() }).toString();
+    }
+    if (next === null) return;
+    // Compare the rule parts only: a rule that already matches is left as it is.
+    const strip = (r: string | null) =>
+      (r ?? '')
+        .split('\n')
+        .filter((l) => !l.startsWith('DTSTART'))
+        .join('\n')
+        .replace(/^RRULE:/, '');
+    if (strip(next) !== strip(currentRule)) onChange({ rrule: next });
+    // `onChange` and `jsDayToRRule` are not dependencies on purpose: only a new
+    // start date or preset should re-derive the rule.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startTime, preset]);
 
   function setNone() {
     setPreset('none');

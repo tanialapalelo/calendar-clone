@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { format } from 'date-fns';
 import CalendarPageClient from '@/components/calendar/CalendarPageClient';
+import { ClientOnly } from '@/components/ClientOnly';
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -46,8 +47,10 @@ export async function generateMetadata({
 
 export default function HomePage() {
   return (
-    <Suspense fallback={null}>
-      <CalendarPageClient />
-    </Suspense>
+    <ClientOnly>
+      <Suspense fallback={null}>
+        <CalendarPageClient />
+      </Suspense>
+    </ClientOnly>
   );
 }

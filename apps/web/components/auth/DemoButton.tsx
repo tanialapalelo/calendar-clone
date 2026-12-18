@@ -17,7 +17,12 @@ export function DemoButton({ className }: { className?: string }) {
     setBusy(true);
     setError(null);
     try {
-      await apiFetch('/v1/auth/demo', { method: 'POST' });
+      // The sample events are placed at local hours, so the server needs the zone.
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      await apiFetch('/v1/auth/demo', {
+        method: 'POST',
+        body: JSON.stringify(timeZone ? { timeZone } : {}),
+      });
       router.replace('/');
       router.refresh();
     } catch (err) {

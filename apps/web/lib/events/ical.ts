@@ -1,46 +1,69 @@
-import { format, parseISO } from 'date-fns';
+import { isTimeZone, localFieldsInZone, zonedWallTimeToUtc } from './zoned-time';
 
-// Minimal iCalendar export/import helpers for local CalendarEvent model.
+// Minimal iCalendar export/import helpers for the local CalendarEvent model.
+
+const DAY_MS = 86_400_000;
+const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
 function escapeICalText(value: string): string {
   return value
     .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\\;')
+    .replace(/;/g, '\;')
     .replace(/,/g, '\\,')
-    .replace(/\n/g, '\\n');
+    .replace(/\r?\n/g, '\\n');
 }
 
-/** Reverse of escapeICalText — applied to values read from imported ICS files. */
+/**
+ * Reverse of escapeICalText, in one pass. Replacing one escape at a time turns
+ * the text "C:\\new" (a backslash, then "new") into a line break.
+ */
 function unescapeICalText(value: string): string {
-  return value
-    .replace(/\\n/gi, '\n')
-    .replace(/\\,/g, ',')
-    .replace(/\\;/g, ';')
-    .replace(/\\\\/g, '\\');
+  return value.replace(/\\([nN,;\\])/g, (_m, c: string) => (c === 'n' || c === 'N' ? '\n' : c));
 }
 
+const encoder = new TextEncoder();
+
+/** Folds at 75 octets (not characters), never in the middle of a character. */
 function foldICalLine(line: string): string {
-  if (line.length <= 75) return line;
-  const parts: string[] = [];
-  let i = 0;
-  while (i < line.length) {
-    parts.push(line.slice(i, i + 75));
-    i += 75;
+  if (encoder.encode(line).length <= 75) return line;
+  const out: string[] = [];
+  let current = '';
+  let bytes = 0;
+  // Continuation lines start with a space, which counts toward their 75.
+  let limit = 75;
+  for (const ch of line) {
+    const size = encoder.encode(ch).length;
+    if (bytes + size > limit) {
+      out.push(current);
+      current = '';
+      bytes = 0;
+      limit = 74;
+    }
+    current += ch;
+    bytes += size;
   }
-  return parts.join('\r\n ');
-}
-
-function toICalDate(d: Date): string {
-  return format(d, 'yyyyMMdd');
+  out.push(current);
+  return out.join('\r\n ');
 }
 
 function toICalDateTimeUTC(d: Date): string {
-  const iso = d.toISOString().replace(/[-:]/g, '');
   // "2026-01-24T00:00:00.000Z" -> "20260124T000000Z"
-  return iso.slice(0, 15) + 'Z';
+  return d.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
 }
 
-export function exportEventsToICS(events: CalendarEvent[]): string {
+function toICalLocal(d: Date, tz: string): string {
+  const f = localFieldsInZone(d, tz);
+  return `${pad(f.y, 4)}${pad(f.m + 1)}${pad(f.d)}T${pad(f.hh)}${pad(f.mm)}${pad(f.ss)}`;
+}
+
+/** The date an all-day event is on, as YYYYMMDD: its own date, else the UTC date of its instant. */
+function allDayDigits(date: string | undefined, instantIso: string): string {
+  const ymd = date && /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : instantIso.slice(0, 10);
+  return ymd.replace(/-/g, '');
+}
+
+export function exportEventsToICS(events: CalendarEvent[], now: Date = new Date()): string {
+  const stamp = toICalDateTimeUTC(now);
   const lines: string[] = [];
   lines.push('BEGIN:VCALENDAR');
   lines.push('VERSION:2.0');
@@ -48,40 +71,29 @@ export function exportEventsToICS(events: CalendarEvent[]): string {
 
   for (const ev of events) {
     lines.push('BEGIN:VEVENT');
-
-    // UID
     lines.push(foldICalLine(`UID:${ev.id}`));
+    lines.push(`DTSTAMP:${stamp}`);
 
-    // Summary/title
-    if (ev.title) {
-      lines.push(foldICalLine(`SUMMARY:${escapeICalText(ev.title)}`));
-    }
-
-    // Description
-    if (ev.description) {
-      lines.push(foldICalLine(`DESCRIPTION:${escapeICalText(ev.description)}`));
-    }
-
-    // Location (we store raw string or JSON string; just emit as-is)
-    if (ev.location) {
-      lines.push(foldICalLine(`LOCATION:${escapeICalText(String(ev.location))}`));
-    }
-
-    // Color as custom property
-    if (ev.color) {
-      lines.push(foldICalLine(`X-COLOR:${escapeICalText(ev.color)}`));
-    }
-
-    const start = parseISO(ev.start);
-    const end = parseISO(ev.end);
+    if (ev.title) lines.push(foldICalLine(`SUMMARY:${escapeICalText(ev.title)}`));
+    if (ev.description) lines.push(foldICalLine(`DESCRIPTION:${escapeICalText(ev.description)}`));
+    if (ev.location) lines.push(foldICalLine(`LOCATION:${escapeICalText(String(ev.location))}`));
+    if (ev.color) lines.push(foldICalLine(`X-COLOR:${escapeICalText(ev.color)}`));
 
     if (ev.allDay) {
-      // All-day: use VALUE=DATE with local dates (no time component)
-      lines.push(`DTSTART;VALUE=DATE:${toICalDate(start)}`);
-      lines.push(`DTEND;VALUE=DATE:${toICalDate(end)}`);
+      // Date-only values: no time zone involved, so use the event's own dates.
+      lines.push(`DTSTART;VALUE=DATE:${allDayDigits(ev.startDate, ev.start)}`);
+      lines.push(`DTEND;VALUE=DATE:${allDayDigits(ev.endDate, ev.end)}`);
     } else {
-      lines.push(`DTSTART:${toICalDateTimeUTC(start)}`);
-      lines.push(`DTEND:${toICalDateTimeUTC(end)}`);
+      const start = new Date(ev.start);
+      const end = new Date(ev.end);
+      if (ev.recurrence && isTimeZone(ev.timeZone)) {
+        // A repeating event written in UTC would move by an hour after a clock change.
+        lines.push(`DTSTART;TZID=${ev.timeZone}:${toICalLocal(start, ev.timeZone)}`);
+        lines.push(`DTEND;TZID=${ev.timeZone}:${toICalLocal(end, ev.timeZone)}`);
+      } else {
+        lines.push(`DTSTART:${toICalDateTimeUTC(start)}`);
+        lines.push(`DTEND:${toICalDateTimeUTC(end)}`);
+      }
     }
 
     if (ev.recurrence) {
@@ -98,9 +110,116 @@ export function exportEventsToICS(events: CalendarEvent[]): string {
   return lines.join('\r\n') + '\r\n';
 }
 
-// Very minimal ICS parser: supports DTSTART/DTEND, SUMMARY, UID, RRULE, DESCRIPTION, LOCATION, X-COLOR.
-export function importEventsFromICS(ics: string): CalendarEvent[] {
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+type ParsedTime = { date: Date; allDay: boolean; tz?: string };
+
+/** "DTSTART;TZID=America/New_York;VALUE=DATE-TIME" -> { TZID: "America/New_York", ... } */
+function paramsOf(prop: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of prop.split(';').slice(1)) {
+    const eq = part.indexOf('=');
+    if (eq > 0) out[part.slice(0, eq).toUpperCase()] = part.slice(eq + 1).replace(/^"|"$/g, '');
+  }
+  return out;
+}
+
+/** An all-day date is held as a UTC midnight, like everywhere else in the app. */
+function parseICalTime(prop: string, value: string): ParsedTime | null {
+  const v = value.trim();
+  const params = paramsOf(prop);
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/.exec(v);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+
+  if (m[4] === undefined || params.VALUE === 'DATE') {
+    return { date: new Date(Date.UTC(y, mo, d)), allDay: true };
+  }
+  const [hh, mm, ss] = [Number(m[4]), Number(m[5]), Number(m[6])];
+  let date: Date;
+  let tz: string | undefined;
+  if (m[7] === 'Z') {
+    date = new Date(Date.UTC(y, mo, d, hh, mm, ss));
+  } else if (isTimeZone(params.TZID)) {
+    tz = params.TZID;
+    date = zonedWallTimeToUtc(y, mo, d, hh, mm, ss, tz);
+  } else {
+    // Floating time (or a zone name we do not know, such as a Windows one):
+    // the importer's own local time, as the format defines floating.
+    date = new Date(y, mo, d, hh, mm, ss);
+  }
+  return Number.isNaN(date.getTime()) ? null : { date, allDay: false, tz };
+}
+
+/** "P1DT2H30M", "PT45M", "P1W" -> milliseconds; null when it is not a duration. */
+function parseICalDuration(value: string): number | null {
+  const m = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(
+    value.trim(),
+  );
+  if (!m) return null;
+  const n = (s: string | undefined) => (s ? Number(s) : 0);
+  const ms =
+    n(m[2]) * 7 * DAY_MS +
+    n(m[3]) * DAY_MS +
+    n(m[4]) * 3_600_000 +
+    n(m[5]) * 60_000 +
+    n(m[6]) * 1000;
+  return m[1] === '-' ? -ms : ms;
+}
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+
+type Draft = {
+  id?: string;
+  title?: string;
+  description?: string;
+  location?: string;
+  color?: string;
+  recurrence?: string;
+  start?: ParsedTime;
+  end?: ParsedTime;
+  durationMs?: number;
+  invalid?: boolean;
+};
+
+function finish(d: Draft): CalendarEvent | null {
+  if (!d.start || d.invalid) return null;
+  const { date: start, allDay, tz } = d.start;
+
+  let end: Date;
+  if (d.end && d.end.date.getTime() > start.getTime()) end = d.end.date;
+  else if (d.durationMs !== undefined && d.durationMs > 0)
+    end = new Date(start.getTime() + d.durationMs);
+  // No usable end: an all-day event lasts a day; a timed one gets an hour, since
+  // the app needs a length.
+  else end = new Date(start.getTime() + (allDay ? DAY_MS : 3_600_000));
+
+  const event = {
+    id: d.id ?? crypto.randomUUID(),
+    // Fall back to 'Untitled' so the API's @MinLength(1) validation doesn't reject it
+    title: d.title?.trim() || 'Untitled',
+    start: start.toISOString(),
+    end: end.toISOString(),
+    allDay,
+    description: d.description,
+    location: d.location,
+    recurrence: d.recurrence ?? null,
+    color: d.color ?? '#0B57D0',
+  } as CalendarEvent;
+  if (allDay) {
+    event.startDate = ymd(start);
+    event.endDate = ymd(end);
+  }
+  if (tz) event.timeZone = tz;
+  return event;
+}
+
+/** Parses the events in an .ics file, and counts the ones it could not use. */
+export function parseICS(ics: string): { events: CalendarEvent[]; skipped: number } {
   const events: CalendarEvent[] = [];
+  let skipped = 0;
   // Handle all line-ending styles: CRLF (RFC5545/Windows), LF (Unix), bare CR (old Mac).
   // \r\n must be tested before \r so it's consumed as a unit.
   const lines = ics.split(/\r\n|\r|\n/);
@@ -116,7 +235,7 @@ export function importEventsFromICS(ics: string): CalendarEvent[] {
     }
   }
 
-  let current: Partial<CalendarEvent> | null = null;
+  let current: Draft | null = null;
 
   for (const raw of unfolded) {
     if (raw === 'BEGIN:VEVENT') {
@@ -124,21 +243,9 @@ export function importEventsFromICS(ics: string): CalendarEvent[] {
       continue;
     }
     if (raw === 'END:VEVENT') {
-      if (current && current.start && current.end) {
-        const id = current.id ?? crypto.randomUUID();
-        events.push({
-          id,
-          // Fall back to 'Untitled' so the API's @MinLength(1) validation doesn't reject it
-          title: current.title?.trim() || 'Untitled',
-          start: current.start!,
-          end: current.end!,
-          allDay: current.allDay ?? false,
-          description: current.description,
-          location: current.location,
-          recurrence: current.recurrence ?? null,
-          color: current.color ?? '#0B57D0',
-        } as CalendarEvent);
-      }
+      const event = current ? finish(current) : null;
+      if (event) events.push(event);
+      else skipped++;
       current = null;
       continue;
     }
@@ -147,60 +254,50 @@ export function importEventsFromICS(ics: string): CalendarEvent[] {
     const idx = raw.indexOf(':');
     if (idx === -1) continue;
     const prop = raw.slice(0, idx);
+    const name = prop.split(';')[0]!.toUpperCase();
     const value = raw.slice(idx + 1);
 
-    if (prop === 'UID') {
-      current.id = value.trim();
-    } else if (prop.startsWith('SUMMARY')) {
-      current.title = unescapeICalText(value);
-    } else if (prop.startsWith('DESCRIPTION')) {
-      current.description = unescapeICalText(value);
-    } else if (prop.startsWith('LOCATION')) {
-      current.location = unescapeICalText(value);
-    } else if (prop === 'X-COLOR') {
-      current.color = value;
-    } else if (prop.startsWith('DTSTART')) {
-      if (prop.indexOf('VALUE=DATE') !== -1) {
-        // All-day: build a UTC midnight ISO string from YYYYMMDD to avoid local-tz drift
-        const y = Number(value.slice(0, 4));
-        const m = Number(value.slice(4, 6)) - 1;
-        const d = Number(value.slice(6, 8));
-        current.start = new Date(Date.UTC(y, m, d, 0, 0, 0)).toISOString();
-        current.allDay = true;
-      } else {
-        // date-time; parse as UTC then to ISO
-        const iso = value.replace(/Z$/, '');
-        const y = Number(iso.slice(0, 4));
-        const m = Number(iso.slice(4, 6)) - 1;
-        const d = Number(iso.slice(6, 8));
-        const hh = Number(iso.slice(9, 11));
-        const mm = Number(iso.slice(11, 13));
-        const ss = Number(iso.slice(13, 15));
-        const dt = new Date(Date.UTC(y, m, d, hh, mm, ss));
-        current.start = dt.toISOString();
-        current.allDay = false;
+    switch (name) {
+      case 'UID':
+        current.id = value.trim();
+        break;
+      case 'SUMMARY':
+        current.title = unescapeICalText(value);
+        break;
+      case 'DESCRIPTION':
+        current.description = unescapeICalText(value);
+        break;
+      case 'LOCATION':
+        current.location = unescapeICalText(value);
+        break;
+      case 'X-COLOR':
+        current.color = value;
+        break;
+      case 'RRULE':
+        current.recurrence = value;
+        break;
+      case 'DTSTART': {
+        const t = parseICalTime(prop, value);
+        if (t) current.start = t;
+        else current.invalid = true;
+        break;
       }
-    } else if (prop.startsWith('DTEND')) {
-      if (prop.indexOf('VALUE=DATE') !== -1) {
-        const y = Number(value.slice(0, 4));
-        const m = Number(value.slice(4, 6)) - 1;
-        const d = Number(value.slice(6, 8));
-        current.end = new Date(Date.UTC(y, m, d, 0, 0, 0)).toISOString();
-      } else {
-        const iso = value.replace(/Z$/, '');
-        const y = Number(iso.slice(0, 4));
-        const m = Number(iso.slice(4, 6)) - 1;
-        const d = Number(iso.slice(6, 8));
-        const hh = Number(iso.slice(9, 11));
-        const mm = Number(iso.slice(11, 13));
-        const ss = Number(iso.slice(13, 15));
-        const dt = new Date(Date.UTC(y, m, d, hh, mm, ss));
-        current.end = dt.toISOString();
+      case 'DTEND': {
+        const t = parseICalTime(prop, value);
+        if (t) current.end = t;
+        break;
       }
-    } else if (prop === 'RRULE') {
-      current.recurrence = value;
+      case 'DURATION': {
+        const ms = parseICalDuration(value);
+        if (ms !== null) current.durationMs = ms;
+        break;
+      }
     }
   }
 
-  return events;
+  return { events, skipped };
+}
+
+export function importEventsFromICS(ics: string): CalendarEvent[] {
+  return parseICS(ics).events;
 }

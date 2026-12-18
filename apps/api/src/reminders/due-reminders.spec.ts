@@ -56,6 +56,30 @@ describe('computeDueReminders', () => {
     );
   });
 
+  it('does not send a "before start" reminder after the event has started', () => {
+    const notifications = [
+      { id: 'n4', method: 'email', amount: 30, unit: 'minutes' },
+    ];
+    const afterStart = new Date('2026-07-19T12:31:00.000Z');
+    expect(
+      computeDueReminders({ startAt, endAt, notifications }, afterStart),
+    ).toEqual([]);
+  });
+
+  it('keeps a "before end" reminder due while the event is running, and drops it after', () => {
+    const notifications = [
+      { id: 'n5', method: 'email', amount: 10, unit: 'minutes', anchor: 'end' },
+    ];
+    const running = new Date('2026-07-19T12:52:00.000Z');
+    const over = new Date('2026-07-19T13:01:00.000Z');
+    expect(
+      computeDueReminders({ startAt, endAt, notifications }, running),
+    ).toEqual(notifications);
+    expect(
+      computeDueReminders({ startAt, endAt, notifications }, over),
+    ).toEqual([]);
+  });
+
   it('skips malformed items but keeps valid ones in the same array', () => {
     const notifications = [
       { id: 'bad', method: 'email' }, // missing amount/unit

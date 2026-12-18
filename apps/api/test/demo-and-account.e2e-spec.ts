@@ -42,6 +42,28 @@ describe('Demo accounts and account deletion (e2e)', () => {
     await request(app.getHttpServer()).get('/v1/auth/demo').expect(404);
   });
 
+  it('POST /v1/auth/demo seeds sample events in the visitor time zone', async () => {
+    await request(app.getHttpServer())
+      .post('/v1/auth/demo')
+      .send({ timeZone: 'Asia/Jakarta' })
+      .expect(200);
+
+    const events = await prisma.event.findMany();
+    expect(events.length).toBeGreaterThan(0);
+    for (const e of events) expect(e.timeZone).toBe('Asia/Jakarta');
+    const standup = events.find((e) => e.title === 'Team standup')!;
+    // 09:00 in Jakarta (UTC+7) is 02:00 UTC.
+    expect(standup.startAt.getUTCHours()).toBe(2);
+  });
+
+  it('POST /v1/auth/demo rejects a time zone that does not exist', async () => {
+    await request(app.getHttpServer())
+      .post('/v1/auth/demo')
+      .send({ timeZone: 'Mars/Phobos' })
+      .expect(400);
+    expect(await prisma.user.count()).toBe(0);
+  });
+
   it('POST /v1/auth/demo creates a private demo user and sets a hardened cookie', async () => {
     const res = await request(app.getHttpServer())
       .post('/v1/auth/demo')

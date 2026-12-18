@@ -1,7 +1,7 @@
 'use client';
 
 import { addDays, addMonths, addWeeks, addYears } from 'date-fns';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CalendarHeader } from './CalendarHeader';
 import { CreateMenu } from './CreateMenu';
@@ -31,6 +31,7 @@ export function CalendarShell(props: {
   onNavigate: (next: { view?: CalendarView; date?: Date }) => void;
   onCreateEvent: (d: Date, kind?: CreateKind) => void;
   onOpenEvent: (id: string, rect: DOMRect) => void;
+  onPickSearchResult: (ev: CalendarEvent, rect: DOMRect) => void;
   onOpenDayPopover: (d: Date, rect: DOMRect) => void;
   onExportCalendar?: () => void;
   onImportCalendar?: (file: File) => void;
@@ -51,6 +52,7 @@ export function CalendarShell(props: {
     onNavigate,
     onCreateEvent,
     onOpenEvent,
+    onPickSearchResult,
     onOpenDayPopover,
     onExportCalendar,
     onImportCalendar,
@@ -58,6 +60,23 @@ export function CalendarShell(props: {
 
   const isMobile = useIsMobile();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // On a phone the sidebar is a drawer over the calendar. It starts closed:
+  // opening on every load dims the calendar until the backdrop is tapped.
+  useEffect(() => {
+    // Follows the viewport (which is only known after mount) into the closed state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile]);
+
+  // Escape closes the phone drawer.
+  useEffect(() => {
+    if (!isMobile || !sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobile, sidebarOpen]);
 
   const onToday = () => onChangeDate(new Date());
 
@@ -107,7 +126,7 @@ export function CalendarShell(props: {
         onExportCalendar={onExportCalendar}
         onImportCalendar={onImportCalendar}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onOpenEvent={onOpenEvent}
+        onPickSearchResult={onPickSearchResult}
         sidebarOpen={sidebarOpen}
       />
 
@@ -120,8 +139,11 @@ export function CalendarShell(props: {
         */}
         <aside
           aria-hidden={!sidebarOpen}
+          // Collapsed means out of the tab order too, not just out of sight.
+          inert={!sidebarOpen}
           className={[
-            'shrink-0 overflow-hidden transition-[width] duration-200 ease-in-out',
+            // Phones use the drawer below instead of this inline sidebar.
+            'hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-in-out sm:block',
             sidebarOpen ? 'w-44 sm:w-56' : 'w-0',
           ].join(' ')}
         >
@@ -136,12 +158,19 @@ export function CalendarShell(props: {
         </aside>
 
         {/*
-          DESKTOP COLLAPSED FAB — only thing with z-index.
-          Floats above the main calendar at the top-left, matching Google.
+          DESKTOP COLLAPSED CREATE BUTTON: a narrow rail beside the calendar, so
+          it never sits on top of the first column of the grid.
         */}
         {!sidebarOpen && (
-          <div className="absolute top-3 left-3 z-30">
+          <div className="hidden shrink-0 p-3 sm:block">
             <CreateMenu collapsed onSelect={(kind) => onCreateEvent(date, kind)} />
+          </div>
+        )}
+
+        {/* PHONE CREATE BUTTON: bottom right, where it covers the least. */}
+        {!sidebarOpen && (
+          <div className="fixed right-4 bottom-4 z-30 sm:hidden">
+            <CreateMenu collapsed placement="up" onSelect={(kind) => onCreateEvent(date, kind)} />
           </div>
         )}
 
@@ -152,6 +181,7 @@ export function CalendarShell(props: {
         */}
         <aside
           aria-hidden={!sidebarOpen}
+          inert={!sidebarOpen}
           className={[
             'fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] transform overflow-y-auto bg-[#F8FAFD] shadow-xl transition-transform duration-200 ease-in-out sm:hidden dark:bg-gray-900',
             sidebarOpen ? 'translate-x-0' : '-translate-x-full',

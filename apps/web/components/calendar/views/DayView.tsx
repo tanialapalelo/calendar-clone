@@ -53,7 +53,13 @@ export function DayView(props: {
   const showNowIndicator = isSameDay(date, today);
 
   const dayEvents = eventsForDay(events, date);
-  const positioned = layoutOverlappingEvents(dayEvents, date);
+  // All-day events get their own row. Everything timed goes in the grid, where
+  // the layout clips an event that runs past midnight to this day.
+  const allDayEvents = dayEvents.filter((ev) => ev.allDay);
+  const positioned = layoutOverlappingEvents(
+    dayEvents.filter((ev) => !ev.allDay),
+    date,
+  );
 
   // Now indicator position — no spacer offset
   const nowMinutes = today.getHours() * 60 + today.getMinutes();
@@ -79,34 +85,67 @@ export function DayView(props: {
         className="overflow-y-auto"
         style={{ maxHeight: 'calc(100vh - 180px)', scrollbarGutter: 'stable' }}
       >
-        {/* Sticky day header */}
-        <div
-          className="sticky top-0 z-20 grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
-          style={{ gridTemplateColumns: gridTemplate }}
-        >
-          <div className="py-2 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
-            {tzLabel}
-          </div>
-          <div className="flex flex-col items-center justify-center py-2">
-            <div
-              className={`text-[10px] font-semibold tracking-wide uppercase sm:text-[11px] ${
-                showNowIndicator
-                  ? 'text-[#1a73e8]'
-                  : 'text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400'
-              }`}
-            >
-              {format(date, 'EEE')}
+        <div className="sticky top-0 z-20 bg-white dark:bg-gray-900">
+          {/* Day header */}
+          <div
+            className="grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
+            style={{ gridTemplateColumns: gridTemplate }}
+          >
+            <div className="py-2 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
+              {tzLabel}
             </div>
-            <div
-              className={
-                showNowIndicator
-                  ? 'mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#1a73e8] text-sm font-bold text-white sm:h-8 sm:w-8'
-                  : 'mt-0.5 flex h-7 w-7 items-center justify-center text-sm font-medium text-[var(--gcal-text,#3c4043)] sm:h-8 sm:w-8 dark:text-gray-100'
-              }
-            >
-              {format(date, 'd')}
+            <div className="flex flex-col items-center justify-center py-2">
+              <div
+                className={`text-[10px] font-semibold tracking-wide uppercase sm:text-[11px] ${
+                  showNowIndicator
+                    ? 'text-[#1a73e8]'
+                    : 'text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400'
+                }`}
+              >
+                {format(date, 'EEE')}
+              </div>
+              <div
+                className={
+                  showNowIndicator
+                    ? 'mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#1a73e8] text-sm font-bold text-white sm:h-8 sm:w-8'
+                    : 'mt-0.5 flex h-7 w-7 items-center justify-center text-sm font-medium text-[var(--gcal-text,#3c4043)] sm:h-8 sm:w-8 dark:text-gray-100'
+                }
+              >
+                {format(date, 'd')}
+              </div>
             </div>
           </div>
+
+          {allDayEvents.length > 0 && (
+            <div
+              data-testid="day-all-day-row"
+              className="grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
+              style={{ gridTemplateColumns: gridTemplate }}
+            >
+              <div className="py-1 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
+                all-day
+              </div>
+              <div className="min-w-0 px-0.5 py-0.5">
+                {allDayEvents.map((ev) => {
+                  const rv = resolveRsvpVisuals(ev);
+                  return (
+                    <button
+                      type="button"
+                      key={ev.id}
+                      className={`mb-0.5 block w-full cursor-pointer truncate rounded-full px-2 py-0.5 text-left text-[11px] font-medium ${rv.textColorClass}`}
+                      style={{ background: rv.background, borderLeft: rv.borderLeft }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenEvent(ev.id, e.currentTarget.getBoundingClientRect());
+                      }}
+                    >
+                      <span className={rv.titleClass}>{ev.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Timed grid */}
@@ -161,9 +200,6 @@ export function DayView(props: {
           >
             <div className="relative h-full">
               {positioned.map((p) => {
-                const allDay = !!p.event.allDay;
-                const crossDay = !isSameDay(parseISO(p.event.start), parseISO(p.event.end));
-
                 const dayStartMs = startOfDayDefaultHour(date).getTime();
                 const dayEndMs = endOfDayExclusive(date).getTime();
                 const evStart = parseISO(p.event.start).getTime();
@@ -172,12 +208,9 @@ export function DayView(props: {
                 const continuesFromPrev = evStart < dayStartMs;
                 const continuesToNext = evEnd > dayEndMs;
 
-                // No spacer offset — top is just minutes from midnight
-                const top = allDay || crossDay ? 0 : p.startMin * DAY_VIEW_PX_PER_MIN;
-                const height =
-                  allDay || crossDay
-                    ? DAY_VIEW_PX_PER_HOUR / 2
-                    : Math.max(18, (p.endMin - p.startMin) * DAY_VIEW_PX_PER_MIN);
+                // Minutes from midnight, already clipped to this day by the layout.
+                const top = p.startMin * DAY_VIEW_PX_PER_MIN;
+                const height = Math.max(18, (p.endMin - p.startMin) * DAY_VIEW_PX_PER_MIN);
 
                 const leftPct = (p.col / p.colCount) * 100;
                 const widthPct = (1 / p.colCount) * 100;
@@ -219,12 +252,10 @@ export function DayView(props: {
                       style={{ background, borderLeft }}
                     >
                       <div className={`truncate font-semibold ${titleClass}`}>{p.event.title}</div>
-                      {!allDay && !crossDay && (
-                        <div className="truncate text-[11px] opacity-90">
-                          {format(parseISO(p.event.start), 'h:mma').toLowerCase()} –{' '}
-                          {format(parseISO(p.event.end), 'h:mma').toLowerCase()}
-                        </div>
-                      )}
+                      <div className="truncate text-[11px] opacity-90">
+                        {format(parseISO(p.event.start), 'h:mma').toLowerCase()} –{' '}
+                        {format(parseISO(p.event.end), 'h:mma').toLowerCase()}
+                      </div>
                       {KindIcon && (
                         <div className="absolute top-1 right-1" aria-hidden="true">
                           <KindIcon size={8} />
