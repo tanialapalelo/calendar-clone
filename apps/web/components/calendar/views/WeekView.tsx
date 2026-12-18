@@ -23,11 +23,13 @@ function getGmtOffsetLabel(d: Date) {
   return parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
 }
 
+/**
+ * Only all-day events go in the all-day row. A timed event that runs past
+ * midnight, or ends exactly at midnight, stays in the time grid; the layout
+ * clips it to each day it touches.
+ */
 function isAllDayStyle(ev: CalendarEvent): boolean {
-  if (ev.allDay) return true;
-  const start = new Date(ev.start);
-  const end = new Date(ev.end);
-  return start.toDateString() !== end.toDateString();
+  return !!ev.allDay;
 }
 
 function hourLabel(h: number): string | null {
@@ -92,101 +94,92 @@ export function WeekView(props: {
           scrollbarGutter: 'stable',
         }}
       >
-        {/* ── STICKY HEADER: day labels ───────────────────────────────── */}
-        <div
-          className="sticky top-0 z-20 grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
-          style={{ gridTemplateColumns: gridTemplate }}
-        >
-          <div className="py-2 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
-            {tzLabel}
-          </div>
-          {days.map((day) => {
-            const isToday = isSameDay(day, today);
-            return (
-              <div
-                key={day.toISOString()}
-                className="flex flex-col items-center justify-center py-2"
-              >
-                <div
-                  className={`text-[10px] font-semibold tracking-wide uppercase sm:text-[11px] ${
-                    isToday
-                      ? 'text-[#1a73e8]'
-                      : 'text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400'
-                  }`}
-                >
-                  <span className="sm:hidden">{format(day, 'EEEEE')}</span>
-                  <span className="hidden sm:inline">{format(day, 'EEE')}</span>
-                </div>
-                <div
-                  className={
-                    isToday
-                      ? 'mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#1a73e8] text-sm font-bold text-white sm:h-8 sm:w-8'
-                      : 'mt-0.5 flex h-7 w-7 items-center justify-center text-sm font-medium text-[var(--gcal-text,#3c4043)] sm:h-8 sm:w-8 dark:text-gray-100'
-                  }
-                >
-                  {format(day, 'd')}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* ── STICKY HEADER: all-day row (only when there are all-day events) ── */}
-        {hasAllDay && (
+        {/* One sticky block holds the day labels and the all-day row, so the row
+            sits right under the labels whatever height they have. */}
+        <div className="sticky top-0 z-20 bg-white dark:bg-gray-900">
+          {/* ── Day labels ─────────────────────────────────────────────── */}
           <div
-            className="sticky z-10 grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
-            style={{
-              gridTemplateColumns: gridTemplate,
-              top: 'var(--week-header-h, 56px)',
-            }}
+            className="grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
+            style={{ gridTemplateColumns: gridTemplate }}
           >
-            <div className="py-1 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
-              all-day
+            <div className="py-2 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
+              {tzLabel}
             </div>
             {days.map((day) => {
-              const dayAllDay = allDayEvents.filter((ev) => {
-                const s = new Date(ev.start).getTime();
-                const e = new Date(ev.end).getTime();
-                const ds = day.getTime();
-                const de = addDays(day, 1).getTime();
-                return s < de && e > ds;
-              });
+              const isToday = isSameDay(day, today);
               return (
                 <div
                   key={day.toISOString()}
-                  className="min-h-[28px] border-l border-[var(--gcal-border,#dadce0)] px-0.5 py-0.5 dark:border-gray-700"
+                  className="flex flex-col items-center justify-center py-2"
                 >
-                  {dayAllDay.map((ev) => {
-                    // RSVP + color resolution for all-day pills
-                    const evTyped = ev as {
-                      attendees?: Array<{ email?: string; rsvp?: string }>;
-                      userRsvp?: string;
-                    };
-                    const attendee = evTyped.attendees?.find((a) => !!a.email);
-                    const rsvp = evTyped.userRsvp ?? attendee?.rsvp;
-                    const isDeclined = rsvp === 'declined';
-                    const rv = resolveRsvpVisuals(ev);
-                    const { background: bg, borderLeft } = rv;
-
-                    return (
-                      <div
-                        key={ev.id}
-                        className={`mb-0.5 cursor-pointer truncate rounded-full px-2 py-0.5 text-[11px] font-medium ${isDeclined ? 'text-[#0B57D0]' : 'text-white'}`}
-                        style={{ background: bg, borderLeft }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenEvent(ev.id, e.currentTarget.getBoundingClientRect());
-                        }}
-                      >
-                        <span className={isDeclined ? 'line-through' : ''}>{ev.title}</span>
-                      </div>
-                    );
-                  })}
+                  <div
+                    className={`text-[10px] font-semibold tracking-wide uppercase sm:text-[11px] ${
+                      isToday
+                        ? 'text-[#1a73e8]'
+                        : 'text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400'
+                    }`}
+                  >
+                    <span className="sm:hidden">{format(day, 'EEEEE')}</span>
+                    <span className="hidden sm:inline">{format(day, 'EEE')}</span>
+                  </div>
+                  <div
+                    className={
+                      isToday
+                        ? 'mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#1a73e8] text-sm font-bold text-white sm:h-8 sm:w-8'
+                        : 'mt-0.5 flex h-7 w-7 items-center justify-center text-sm font-medium text-[var(--gcal-text,#3c4043)] sm:h-8 sm:w-8 dark:text-gray-100'
+                    }
+                  >
+                    {format(day, 'd')}
+                  </div>
                 </div>
               );
             })}
           </div>
-        )}
+
+          {/* ── All-day row (only when there are all-day events) ── */}
+          {hasAllDay && (
+            <div
+              className="grid border-b border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900"
+              style={{ gridTemplateColumns: gridTemplate }}
+            >
+              <div className="py-1 pr-1 text-right text-[10px] text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400">
+                all-day
+              </div>
+              {days.map((day) => {
+                // By the event's own dates, not its instants: an all-day event saved in
+                // another time zone has instants that straddle two local days.
+                const dayAllDay = eventsForDay(allDayEvents, day);
+                return (
+                  <div
+                    key={day.toISOString()}
+                    className="min-h-[28px] border-l border-[var(--gcal-border,#dadce0)] px-0.5 py-0.5 dark:border-gray-700"
+                  >
+                    {dayAllDay.map((ev) => {
+                      // RSVP + color resolution for all-day pills
+                      const rv = resolveRsvpVisuals(ev);
+                      const { background: bg, borderLeft, isDeclined } = rv;
+
+                      return (
+                        <button
+                          type="button"
+                          key={ev.id}
+                          className={`mb-0.5 block w-full cursor-pointer truncate rounded-full px-2 py-0.5 text-left text-[11px] font-medium ${isDeclined ? 'text-[#0B57D0]' : 'text-white'}`}
+                          style={{ background: bg, borderLeft }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenEvent(ev.id, e.currentTarget.getBoundingClientRect());
+                          }}
+                        >
+                          <span className={isDeclined ? 'line-through' : ''}>{ev.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* ── TIMED GRID — same gridTemplate, columns guaranteed aligned ── */}
         <div className="relative" style={{ height: gridHeight }}>
@@ -260,14 +253,14 @@ export function WeekView(props: {
                       const widthPct = (1 / p.colCount) * 100;
 
                       // RSVP visual state and invitation lighter color
-                      // Prefer userRsvp mapping, fall back to attendee.rsvp
                       const rv = resolveRsvpVisuals(p.event);
                       const { background: bg, borderLeft } = rv;
 
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={p.event.id}
-                          className="pointer-events-auto absolute cursor-pointer"
+                          className="pointer-events-auto absolute cursor-pointer text-left"
                           style={{
                             top,
                             height,
@@ -295,7 +288,7 @@ export function WeekView(props: {
                               {format(parseISO(p.event.start), 'h:mma').toLowerCase()}
                             </div>
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                     {/* Now indicator: only render inside the today's column */}

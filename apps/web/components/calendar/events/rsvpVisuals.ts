@@ -58,14 +58,15 @@ export type RsvpVisuals = {
 export function resolveRsvpVisuals(ev: unknown): RsvpVisuals {
   const evt = ev as
     | {
-        attendees?: Array<{ email?: string; rsvp?: string }>;
         userRsvp?: string;
         color?: string;
         guests?: unknown;
       }
     | undefined;
-  const attendee = evt?.attendees?.find((a) => !!a.email);
-  const rsvp = evt?.userRsvp ?? attendee?.rsvp;
+  // Only the signed-in user's own answer counts. Falling back to another
+  // attendee's answer made an organizer's event look declined as soon as one
+  // guest declined.
+  const rsvp = evt?.userRsvp;
   const isDeclined = rsvp === 'declined';
   const isTentative = rsvp === 'tentative';
 
