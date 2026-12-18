@@ -158,7 +158,7 @@ export function CalendarShell(props: {
         </aside>
 
         {/*
-          DESKTOP COLLAPSED CREATE BUTTON — a narrow rail beside the calendar, so
+          DESKTOP COLLAPSED CREATE BUTTON: a narrow rail beside the calendar, so
           it never sits on top of the first column of the grid.
         */}
         {!sidebarOpen && (
@@ -167,7 +167,7 @@ export function CalendarShell(props: {
           </div>
         )}
 
-        {/* PHONE CREATE BUTTON — bottom right, where it covers the least. */}
+        {/* PHONE CREATE BUTTON: bottom right, where it covers the least. */}
         {!sidebarOpen && (
           <div className="fixed right-4 bottom-4 z-30 sm:hidden">
             <CreateMenu collapsed placement="up" onSelect={(kind) => onCreateEvent(date, kind)} />
