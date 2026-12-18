@@ -20,12 +20,7 @@ import { intFromEnv } from '../common/config/urls';
 import { icsParam, icsText } from './ics-text';
 import { CreateEventDto } from './dto/create-event.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
-import {
-  stripUntil,
-  withoutCount,
-  withUntil,
-  withUntilFloating,
-} from './rrule-until';
+import { withoutCount, withUntil, withUntilFloating } from './rrule-until';
 
 import {
   EVENT_SELECT,
@@ -38,8 +33,10 @@ import {
   ensureEndAfterStartDateExclusive,
   naiveFromDateColumn,
   parseDateOnly,
+  toLocalNaiveInTz,
+  withLocalTimeOfDay,
 } from './recurrence/date-utils';
-import { normalizeRuleOnly } from './recurrence/rule';
+import { normalizeRuleOnly, ruleAfterSplit } from './recurrence/rule';
 import { parseInstanceId } from './recurrence/instance-id';
 import { applyExceptionToInstance } from './recurrence/exceptions';
 import { expandRecurringMaster, masterToInstance } from './recurrence/expand';
@@ -101,15 +98,26 @@ export class EventsService {
       select: EVENT_SELECT,
     });
 
-    const recurringIds = events
-      .filter((ev) => !!ev.recurrenceRule)
-      .map((ev) => ev.id);
+    const recurring = events.filter((ev) => !!ev.recurrenceRule);
+    const recurringIds = recurring.map((ev) => ev.id);
+    // An occurrence that began before the window can still be running in it,
+    // so exceptions are looked up from one longest-series duration earlier.
+    const longestMs = recurring.reduce(
+      (max, ev) => Math.max(max, ev.endAt.getTime() - ev.startAt.getTime()),
+      0,
+    );
+    const lookbehind = new Date(from.getTime() - longestMs);
 
     const exceptions: ExceptionRow[] = recurringIds.length
       ? await this.prisma.eventRecurrenceException.findMany({
           where: {
             eventId: { in: recurringIds },
-            originalStartAt: { gte: from, lt: to },
+            // An occurrence can be moved across the window edge, so match on
+            // where it started and on where it was moved to.
+            OR: [
+              { originalStartAt: { gte: lookbehind, lt: to } },
+              { startAt: { lt: to }, endAt: { gt: from } },
+            ],
           },
           select: EXCEPTION_SELECT,
         })
@@ -368,8 +376,14 @@ export class EventsService {
 
     if (scope === 'this')
       return this.updateThisOccurrence(existing, inst!, dto, eventId, userId);
-    if (scope === 'following')
+    if (scope === 'following') {
+      // Splitting at the first occurrence leaves nothing before the split, so
+      // it is an edit of the whole series. Doing it in place avoids leaving an
+      // empty series behind next to the new one.
+      if (inst!.originalStartAt.getTime() <= existing.startAt.getTime())
+        return this.updateAll(existing, null, dto);
       return this.updateFollowing(existing, inst!, dto);
+    }
     return this.updateAll(existing, inst, dto);
   }
 
@@ -603,7 +617,18 @@ export class EventsService {
     const nextRecurrenceRule =
       dto.recurrenceRule !== undefined && dto.recurrenceRule !== null
         ? normalizeRuleOnly(dto.recurrenceRule ?? '')
-        : stripUntil(existing.recurrenceRule ?? '');
+        : ruleAfterSplit(
+            existing.recurrenceRule ?? '',
+            existing.allDay
+              ? naiveFromDateColumn(
+                  existing.startDate ??
+                    dateOnlyFromInstantInTz(existing.startAt, tz),
+                )
+              : toLocalNaiveInTz(existing.startAt, tz),
+            existing.allDay
+              ? naiveFromDateColumn(dateOnlyFromInstantInTz(occStartUtc, tz))
+              : toLocalNaiveInTz(occStartUtc, tz),
+          );
 
     const nextTimeZone = dto.timeZone ?? existing.timeZone ?? undefined;
     const nextRecurrenceTimeZone =
@@ -657,36 +682,39 @@ export class EventsService {
       ? withUntilFloating(baseRule, addMilliseconds(occStartLocalMidnight, -1))
       : withUntil(baseRule, addMilliseconds(occStartUtc, -1));
 
-    await this.prisma.event.update({
-      where: { id: existing.id },
-      data: { recurrenceRule: truncatedRule },
-    });
-
-    const created = await this.prisma.event.create({
-      data: {
-        calendarId: existing.calendarId,
-        title: dto.title ?? existing.title,
-        description: dto.description ?? existing.description,
-        location: dto.location ?? existing.location,
-        allDay: nextAllDay,
-        startAt: normalizedStartAt,
-        endAt: normalizedEndAt,
-        startDate: nextAllDay ? nextStartDateCol! : null,
-        endDate: nextAllDay ? nextEndDateCol! : null,
-        timeZone: nextTimeZone,
-        color: dto.color ?? existing.color,
-        recurrenceRule: nextRecurrenceRule,
-        recurrenceTimeZone: nextRecurrenceTimeZone,
-        guests: (dto.guests ??
-          existing.guests ??
-          undefined) as Prisma.InputJsonValue,
-        notifications: (dto.notifications ??
-          existing.notifications ??
-          undefined) as Prisma.InputJsonValue,
-        visibility: dto.visibility ?? existing.visibility ?? undefined,
-        busyStatus: dto.busyStatus ?? existing.busyStatus ?? undefined,
-      },
-      select: EVENT_SELECT,
+    // One transaction: if creating the new series fails, the old one must not
+    // stay truncated.
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.event.update({
+        where: { id: existing.id },
+        data: { recurrenceRule: truncatedRule },
+      });
+      return tx.event.create({
+        data: {
+          calendarId: existing.calendarId,
+          title: dto.title ?? existing.title,
+          description: dto.description ?? existing.description,
+          location: dto.location ?? existing.location,
+          allDay: nextAllDay,
+          startAt: normalizedStartAt,
+          endAt: normalizedEndAt,
+          startDate: nextAllDay ? nextStartDateCol! : null,
+          endDate: nextAllDay ? nextEndDateCol! : null,
+          timeZone: nextTimeZone,
+          color: dto.color ?? existing.color,
+          recurrenceRule: nextRecurrenceRule,
+          recurrenceTimeZone: nextRecurrenceTimeZone,
+          guests: (dto.guests ??
+            existing.guests ??
+            undefined) as Prisma.InputJsonValue,
+          notifications: (dto.notifications ??
+            existing.notifications ??
+            undefined) as Prisma.InputJsonValue,
+          visibility: dto.visibility ?? existing.visibility ?? undefined,
+          busyStatus: dto.busyStatus ?? existing.busyStatus ?? undefined,
+        },
+        select: EVENT_SELECT,
+      });
     });
 
     // Possibly generate meeting for the newly created following instance
@@ -741,29 +769,32 @@ export class EventsService {
 
     const isInstanceScopeAll = !!inst;
 
-    const setUtcTime = (base: Date, src: Date) =>
-      new Date(
-        Date.UTC(
-          base.getUTCFullYear(),
-          base.getUTCMonth(),
-          base.getUTCDate(),
-          src.getUTCHours(),
-          src.getUTCMinutes(),
-          src.getUTCSeconds(),
-          src.getUTCMilliseconds(),
-        ),
-      );
-
-    const nextStartAtInput = isInstanceScopeAll
-      ? parsedStartAt
-        ? setUtcTime(existing.startAt, parsedStartAt)
-        : existing.startAt
-      : (parsedStartAt ?? existing.startAt);
-    const nextEndAtInput = isInstanceScopeAll
-      ? parsedEndAt
-        ? setUtcTime(existing.endAt, parsedEndAt)
-        : existing.endAt
-      : (parsedEndAt ?? existing.endAt);
+    // Editing every event from one occurrence applies that occurrence's time of
+    // day and length to the series, but keeps the series' own first date. The
+    // time of day is read in the event's zone: an occurrence on the other side
+    // of a daylight-saving change has a different UTC time for the same
+    // wall-clock time, and copying the UTC time would shift the whole series.
+    let nextStartAtInput = parsedStartAt ?? existing.startAt;
+    let nextEndAtInput = parsedEndAt ?? existing.endAt;
+    if (isInstanceScopeAll) {
+      nextStartAtInput = existing.startAt;
+      nextEndAtInput = existing.endAt;
+      if (parsedStartAt || parsedEndAt) {
+        const occStart = parsedStartAt ?? inst.originalStartAt;
+        const occEnd =
+          parsedEndAt ??
+          new Date(
+            occStart.getTime() +
+              (existing.endAt.getTime() - existing.startAt.getTime()),
+          );
+        if (occEnd <= occStart)
+          throw new BadRequestException('endAt must be after startAt');
+        nextStartAtInput = withLocalTimeOfDay(existing.startAt, occStart, tz);
+        nextEndAtInput = new Date(
+          nextStartAtInput.getTime() + (occEnd.getTime() - occStart.getTime()),
+        );
+      }
+    }
 
     // Validate that end is after start for the all-scope update path.
     if (nextEndAtInput <= nextStartAtInput)
@@ -993,6 +1024,14 @@ export class EventsService {
         select: EVENT_SELECT,
       });
       if (!masterFull) throw new NotFoundException('Event not found');
+
+      // Nothing precedes the first occurrence, so deleting "this and
+      // following" from it deletes the whole series. Truncating instead would
+      // leave an empty series that still shows up in search.
+      if (inst!.originalStartAt.getTime() <= masterFull.startAt.getTime()) {
+        await this.prisma.event.delete({ where: { id: masterId } });
+        return { ok: true };
+      }
 
       // Build exception map from any existing exceptions for this master.
       const exRows = await this.prisma.eventRecurrenceException.findMany({

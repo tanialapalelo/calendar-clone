@@ -1,5 +1,6 @@
 // Sentry MUST be the first import so it can instrument Node internals.
 import './instrument';
+import './common/config/utc-timezone';
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
