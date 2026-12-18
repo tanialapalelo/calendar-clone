@@ -39,6 +39,7 @@ export default function CalendarPageClient() {
   const {
     calendars,
     visibleCalendarIds,
+    loaded: calendarsLoaded,
     toggleCalendar,
     createCalendar,
     updateCalendar,
@@ -62,9 +63,11 @@ export default function CalendarPageClient() {
 
   // ── Filter events by visible calendars ─────────────────────────────────────
   const visibleEvents = useMemo(() => {
-    if (visibleCalendarIds.size === 0) return events;
+    // Until the calendars have loaded nothing is "visible" yet; show everything
+    // rather than an empty grid. After that an empty set means all are hidden.
+    if (!calendarsLoaded) return events;
     return events.filter((ev) => !ev.calendarId || visibleCalendarIds.has(ev.calendarId));
-  }, [events, visibleCalendarIds]);
+  }, [events, visibleCalendarIds, calendarsLoaded]);
 
   // ── Popover state ──────────────────────────────────────────────────────────
   const {
