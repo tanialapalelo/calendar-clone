@@ -188,8 +188,9 @@ export class EventsService {
     query: string,
     limit = 20,
   ): Promise<EventInstance[]> {
-    if (!query.trim()) return [];
-    const needle = escapeLike(query);
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const needle = escapeLike(trimmed);
     const events = await this.prisma.event.findMany({
       where: {
         calendar: { ownerId: userId },
@@ -1374,6 +1375,10 @@ export class EventsService {
             title: ev.title,
             startAt: ev.startAt,
             endAt: ev.endAt,
+            allDay: ev.allDay,
+            startDate: ev.startDate,
+            endDate: ev.endDate,
+            timeZone: ev.timeZone,
             location: ev.location,
             description: ev.description,
           },

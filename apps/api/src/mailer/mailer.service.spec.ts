@@ -114,6 +114,39 @@ describe('MailerService', () => {
     );
   });
 
+  it('tells the invitee when and where, in the event time zone', async () => {
+    await mailer().sendInvitation(
+      {
+        id: 'e',
+        title: 'Planning',
+        startAt: new Date('2026-07-19T12:30:00.000Z'),
+        endAt: new Date('2026-07-19T13:30:00.000Z'),
+        allDay: false,
+        timeZone: 'Asia/Jakarta',
+        location: 'Room <1>',
+      },
+      'guest@example.com',
+      'tok',
+    );
+    const body = captured[0].body;
+    const when = 'Sun, Jul 19, 2026, 7:30 PM to 8:30 PM (Asia/Jakarta)';
+    expect(body.textContent).toContain(`When: ${when}`);
+    expect(body.textContent).toContain('Where: Room <1>');
+    expect(body.htmlContent).toContain(`When: ${when}`);
+    expect(body.htmlContent).toContain('Where: Room &lt;1&gt;');
+  });
+
+  it('shows the reminder time as a readable local time, not a raw timestamp', async () => {
+    await mailer().sendReminder(
+      { ...event, timeZone: 'America/New_York' },
+      'owner@example.com',
+      { amount: 30, unit: 'minutes' },
+    );
+    const { textContent } = captured[0].body;
+    expect(textContent).toContain('(America/New_York)');
+    expect(textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
+  });
+
   it('attaches the calendar file when one is given', async () => {
     await mailer().sendInvitation(
       { id: 'e', title: 'T' },

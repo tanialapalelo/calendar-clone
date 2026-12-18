@@ -4,6 +4,7 @@ import request from 'supertest';
 import { PrismaClient } from '@prisma/client';
 import { createE2eApp } from './utils/e2e-app';
 import { makeAuthCookie } from './utils/auth-cookie';
+import { MailerService } from '../src/mailer/mailer.service';
 
 describe('Event input (e2e)', () => {
   let app: INestApplication;
@@ -49,6 +50,34 @@ describe('Event input (e2e)', () => {
       .post('/v1/events')
       .set('Cookie', cookie)
       .send({ ...base, ...extra });
+
+  describe('null characters', () => {
+    it('rejects a null character in any text field with a 400, not a 500', async () => {
+      await post({ title: 'a\u0000b' }).expect(400);
+      await post({ description: 'x\u0000y' }).expect(400);
+      await post({ location: '\u0000' }).expect(400);
+    });
+
+    it('rejects a null character in a search query', async () => {
+      await request(app.getHttpServer())
+        .get('/v1/events/search')
+        .query({ q: 'x\u0000y' })
+        .set('Cookie', cookie)
+        .expect(400);
+    });
+  });
+
+  describe('search', () => {
+    it('ignores spaces around the query', async () => {
+      await post({ title: 'Weekly standup' }).expect(201);
+      const res = await request(app.getHttpServer())
+        .get('/v1/events/search')
+        .query({ q: '  Weekly standup ' })
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(res.body).toHaveLength(1);
+    });
+  });
 
   describe('time zones', () => {
     it('rejects a time zone that does not exist', async () => {
@@ -172,6 +201,30 @@ describe('Event input (e2e)', () => {
       ]);
       expect(await prisma.invitation.count()).toBe(2);
       expect(await prisma.eventAttendee.count()).toBe(2);
+    });
+
+    it('gives the mailer what it needs to say when and where', async () => {
+      const send = jest
+        .spyOn(app.get(MailerService), 'sendInvitation')
+        .mockResolvedValue(true);
+      const created = await post({
+        timeZone: 'Asia/Jakarta',
+        location: 'Room 1',
+      }).expect(201);
+      await request(app.getHttpServer())
+        .post(`/v1/events/${created.body.id}/invitations`)
+        .set('Cookie', cookie)
+        .send({ emails: ['guest@example.com'] })
+        .expect(201);
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toMatchObject({
+        timeZone: 'Asia/Jakarta',
+        location: 'Room 1',
+        allDay: false,
+        startAt: new Date('2027-05-01T09:00:00.000Z'),
+      });
+      send.mockRestore();
     });
   });
 });
