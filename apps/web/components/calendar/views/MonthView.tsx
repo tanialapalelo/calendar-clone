@@ -11,6 +11,7 @@ import { isBarEventInMonth } from '@/lib/events/month-classify';
 import { buildWeekBarLayout } from '@/lib/events/month-week-segments';
 import { generateMonthGrid } from '@/lib/month-grid';
 import { useMemo } from 'react';
+import { useIsMobile } from '@/lib/hooks/useIsMobile';
 
 export function MonthView(props: {
   date: Date;
@@ -29,10 +30,12 @@ export function MonthView(props: {
     [cells],
   );
 
+  const isMobile = useIsMobile();
   const ROW_HEIGHT = 18;
   const ROW_GAP = 4;
   const BAR_ROWS = 2;
-  const TOTAL_ROWS = 4;
+  // Phone cells are narrow, so show fewer rows and let "+N" cover the rest.
+  const TOTAL_ROWS = isMobile ? 3 : 4;
   const OVERLAY_TOP = 44;
 
   return (
@@ -96,12 +99,13 @@ export function MonthView(props: {
                   return (
                     <div
                       key={cell.date.toISOString()}
-                      role="button"
                       className="flex min-h-[60px] cursor-pointer flex-col border-r border-b border-[var(--gcal-border,#dadce0)] p-1 text-sm hover:bg-[var(--gcal-bg-hover,#f1f3f4)] sm:min-h-[120px] sm:p-2"
                       onClick={() => onCreate(cell.date)}
                     >
                       <div className="flex items-center justify-center">
                         <button
+                          type="button"
+                          aria-label={format(cell.date, 'EEEE, MMMM d')}
                           className={`${todayClass} h-7 w-7`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -129,9 +133,10 @@ export function MonthView(props: {
                           const { background: bgStyle, titleClass, textColorClass } = rv;
 
                           return (
-                            <div
+                            <button
+                              type="button"
                               key={ev.id}
-                              className={`hidden cursor-pointer items-center gap-2 truncate rounded px-1 text-[11px] hover:bg-gray-200 sm:flex dark:hover:bg-gray-700 ${textColorClass}`}
+                              className={`flex w-full cursor-pointer items-center gap-1 truncate rounded px-1 text-left text-[11px] hover:bg-gray-200 sm:gap-2 dark:hover:bg-gray-700 ${textColorClass}`}
                               title={ev.title}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -147,11 +152,11 @@ export function MonthView(props: {
                               <span className="hidden shrink-0 text-white sm:inline">
                                 {format(parseISO(ev.start), 'h:mma').toLowerCase()}
                               </span>
-                              <div className="flex items-center gap-1">
+                              <div className="flex min-w-0 items-center gap-1">
                                 {isNotEvent}
-                                <span className={titleClass}>{ev.title}</span>
+                                <span className={`truncate ${titleClass}`}>{ev.title}</span>
                               </div>
-                            </div>
+                            </button>
                           );
                         })}
 
@@ -197,9 +202,10 @@ export function MonthView(props: {
                       const openId = ev.id;
 
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={`${s.event.id}-${weekIdx}-${s.startCol}-${s.lane}`}
-                          className={`pointer-events-auto relative flex items-center truncate px-2 text-[11px] font-medium ${textColorClass} hover:bg-[#0090d6] ${leftCapClass} ${rightCapClass}`}
+                          className={`pointer-events-auto relative flex items-center truncate px-2 text-left text-[11px] font-medium ${textColorClass} hover:bg-[#0090d6] ${leftCapClass} ${rightCapClass}`}
                           style={{
                             gridColumn: `${s.startCol + 1} / ${s.endColExclusive + 1}`,
                             gridRow: `${s.lane + 1}`,
@@ -214,7 +220,7 @@ export function MonthView(props: {
                           }}
                         >
                           <span className={titleClass + ' truncate'}>{s.event.title}</span>
-                        </div>
+                        </button>
                       );
                     })}
                 </div>
