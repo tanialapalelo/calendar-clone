@@ -84,9 +84,10 @@ describe('collectEventsForExport', () => {
   it('asks for a wide range, not just the month on screen', async () => {
     const list = vi.fn().mockResolvedValue([]);
     await collectEventsForExport({ list, get: vi.fn(), now, isVisible: () => true });
-    const { from, to } = list.mock.calls[0]![0] as { from: Date; to: Date };
-    expect(from.getUTCFullYear()).toBe(2024);
-    expect(to.getUTCFullYear()).toBe(2028);
+    const first = list.mock.calls[0]![0] as { from: Date; to: Date };
+    const last = list.mock.calls.at(-1)![0] as { from: Date; to: Date };
+    expect(first.from.getUTCFullYear()).toBe(2024);
+    expect(last.to.getUTCFullYear()).toBe(2028);
   });
 
   it('leaves out calendars that are hidden', async () => {
@@ -113,5 +114,31 @@ describe('collectEventsForExport', () => {
     });
     expect(events.map((e) => e.id)).toEqual(['s1']);
     expect(failedSeries).toBe(1);
+  });
+
+  it('asks for the range in pieces the server accepts, and lists each event once', async () => {
+    const DAY = 86_400_000;
+    // The API refuses a window longer than 366 days.
+    const list = vi.fn(async ({ from, to }: { from: Date; to: Date }) => {
+      if ((to.getTime() - from.getTime()) / DAY > 366) throw new Error('Date range too large');
+      // This event is long enough to be returned by two neighbouring windows.
+      return [api({ id: 'wide', title: 'Sabbatical' }), api({ id: `at-${from.toISOString()}` })];
+    });
+    const { events } = await collectEventsForExport({
+      list,
+      get: vi.fn(),
+      isVisible: () => true,
+      now,
+    });
+
+    const windows = list.mock.calls.map(([r]) => r);
+    expect(windows.length).toBeGreaterThan(1);
+    // Together the windows cover four years, with no gap between neighbours.
+    expect(windows[0]!.from.getTime()).toBeLessThanOrEqual(new Date('2024-12-19').getTime());
+    expect(windows.at(-1)!.to.getTime()).toBeGreaterThanOrEqual(new Date('2028-12-19').getTime());
+    windows.slice(1).forEach((w, i) => {
+      expect(w.from.getTime()).toBeLessThanOrEqual(windows[i]!.to.getTime());
+    });
+    expect(events.filter((e) => e.title === 'Sabbatical')).toHaveLength(1);
   });
 });

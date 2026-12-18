@@ -3,6 +3,24 @@ import { apiEventToCalendarEvent, type ApiEvent } from '@/lib/api/events';
 /** How far either side of today an export reaches. */
 const EXPORT_YEARS = 2;
 
+/**
+ * The API refuses a list request that spans more than 366 days, so the export
+ * range is asked for in pieces a little shorter than that.
+ */
+const WINDOW_DAYS = 360;
+const DAY_MS = 86_400_000;
+
+function windows(from: Date, to: Date): { from: Date; to: Date }[] {
+  const out: { from: Date; to: Date }[] = [];
+  for (let start = from.getTime(); start < to.getTime(); start += WINDOW_DAYS * DAY_MS) {
+    out.push({
+      from: new Date(start),
+      to: new Date(Math.min(start + WINDOW_DAYS * DAY_MS, to.getTime())),
+    });
+  }
+  return out;
+}
+
 type Deps = {
   list: (range: { from: Date; to: Date }) => Promise<ApiEvent[]>;
   get: (id: string) => Promise<ApiEvent>;
@@ -29,7 +47,12 @@ export async function collectEventsForExport(
   const to = new Date(now);
   to.setUTCFullYear(to.getUTCFullYear() + EXPORT_YEARS);
 
-  const listed = (await deps.list({ from, to }))
+  // An event that crosses from one window into the next comes back from both.
+  const byId = new Map<string, ApiEvent>();
+  for (const batch of await Promise.all(windows(from, to).map((w) => deps.list(w)))) {
+    for (const e of batch) byId.set(e.id, e);
+  }
+  const listed = [...byId.values()]
     .map((e) => apiEventToCalendarEvent(e, deps.email))
     .filter(deps.isVisible);
 
