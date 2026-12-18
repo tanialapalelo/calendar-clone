@@ -93,6 +93,14 @@ export default function CalendarPageClient() {
     closeDayPopover,
   } = usePopoverState(visibleEvents);
 
+  // A search result can be anywhere in time. If it is on screen, open it; if
+  // not, go to its day, where it can be opened.
+  const handlePickSearchResult = (ev: CalendarEvent, rect: DOMRect) => {
+    const loaded = events.some((e) => e.id === ev.id || e.recurringEventId === ev.id);
+    if (loaded) openEventPopover(ev.id, rect);
+    else navigate({ date: new Date(ev.start) });
+  };
+
   // ── Create modal ───────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
   const [createDate, setCreateDate] = useState<Date | null>(null);
@@ -285,6 +293,7 @@ export default function CalendarPageClient() {
         onNavigate={navigate}
         onCreateEvent={openCreateForDate}
         onOpenEvent={openEventPopover}
+        onPickSearchResult={handlePickSearchResult}
         onOpenDayPopover={openDayPopover}
         onExportCalendar={handleExportCalendar}
         onImportCalendar={handleImportCalendar}

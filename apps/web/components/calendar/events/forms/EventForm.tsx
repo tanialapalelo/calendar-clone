@@ -1,6 +1,7 @@
 'use client';
 
 import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
+import { saveEventDraft } from '@/lib/events/draft';
 import { addDays, addMinutes, format, parseISO } from 'date-fns';
 import { KeyboardEvent, useMemo, useState } from 'react';
 import { toLocalDateTimeInputValue } from '@/lib/date';
@@ -259,6 +260,8 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
   const onMoreOptions = () => {
     // navigate to full editor and pass initial date as YYYY-MM-DD
     const dateStr = format(initialDate, 'yyyy-MM-dd');
+    // Carry what was already typed over to the full editor.
+    saveEventDraft({ title, start, end, allDay, guests, location, calendarId });
     // close modal then navigate
     onClose();
     router.push(`/events/new?date=${encodeURIComponent(dateStr)}`);

@@ -31,6 +31,7 @@ export function CalendarShell(props: {
   onNavigate: (next: { view?: CalendarView; date?: Date }) => void;
   onCreateEvent: (d: Date, kind?: CreateKind) => void;
   onOpenEvent: (id: string, rect: DOMRect) => void;
+  onPickSearchResult: (ev: CalendarEvent, rect: DOMRect) => void;
   onOpenDayPopover: (d: Date, rect: DOMRect) => void;
   onExportCalendar?: () => void;
   onImportCalendar?: (file: File) => void;
@@ -51,6 +52,7 @@ export function CalendarShell(props: {
     onNavigate,
     onCreateEvent,
     onOpenEvent,
+    onPickSearchResult,
     onOpenDayPopover,
     onExportCalendar,
     onImportCalendar,
@@ -107,7 +109,7 @@ export function CalendarShell(props: {
         onExportCalendar={onExportCalendar}
         onImportCalendar={onImportCalendar}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onOpenEvent={onOpenEvent}
+        onPickSearchResult={onPickSearchResult}
         sidebarOpen={sidebarOpen}
       />
 

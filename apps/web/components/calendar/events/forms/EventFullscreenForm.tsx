@@ -1,6 +1,7 @@
 'use client';
 
 import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
+import type { EventDraft } from '@/lib/events/draft';
 import { addDays, format, isValid, parseISO, subDays } from 'date-fns';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { startOfDayDefaultHour, toLocalDateTimeInputValue } from '@/lib/date';
@@ -65,6 +66,8 @@ type Props = {
   onCreate?: (event: CalendarEvent) => void | Promise<unknown>;
   onSave?: (event: CalendarEvent) => void | Promise<unknown>;
   onDelete?: (id: string) => void | Promise<unknown>;
+  /** A half-filled event carried over from the compact dialog (new events only). */
+  draft?: EventDraft | null;
 };
 
 export function EventFullscreenForm({
@@ -74,6 +77,7 @@ export function EventFullscreenForm({
   onCreate,
   onSave,
   onDelete,
+  draft,
 }: Props) {
   const initialValues = useMemo(() => {
     if (event) {
@@ -194,6 +198,20 @@ export function EventFullscreenForm({
     const s = startOfDayDefaultHour(new Date(initialDate));
     const e = startOfDayDefaultHour(new Date(initialDate));
 
+    const fromDraft = draft
+      ? {
+          title: draft.title,
+          // The form keeps all-day values as a date at midnight.
+          start: draft.start.length === 10 ? `${draft.start}T00:00` : draft.start,
+          end: draft.end.length === 10 ? `${draft.end}T00:00` : draft.end,
+          allDay: draft.allDay,
+          showTime: !draft.allDay,
+          guests: draft.guests as GuestEntry[],
+          location: draft.location,
+          calendarId: draft.calendarId,
+        }
+      : null;
+
     return {
       title: '',
       start: toLocalDateTimeInputValue(s),
@@ -205,9 +223,9 @@ export function EventFullscreenForm({
       guestError: null as string | null,
       location: '',
       locationPlace: null as PlaceSuggestion | null,
-      notifications: [
-        { id: crypto.randomUUID(), method: 'notification', amount: 30, unit: 'minutes' },
-      ] as NotificationItem[],
+      // No default reminder. The one that used to be added here was a popup,
+      // which is never shown; email reminders are added on purpose.
+      notifications: [] as NotificationItem[],
       description: '',
       busy: 'busy' as 'busy' | 'free',
       visibility: 'default' as 'default' | 'public' | 'private',
@@ -216,8 +234,9 @@ export function EventFullscreenForm({
       addMeeting: false,
       meetingProvider: undefined,
       meetingUrl: '',
+      ...fromDraft,
     };
-  }, [event, initialDate]);
+  }, [event, initialDate, draft]);
   const { calendars } = useCalendarsApi();
   const [saving, setSaving] = useState(false);
   const defaultCalendarSet = useRef(false);

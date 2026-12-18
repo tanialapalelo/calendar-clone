@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   MenuIcon,
   SearchIcon,
+  XIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { UserMenu } from '@/components/auth/UserMenu';
@@ -25,8 +26,8 @@ function useDebounce<T>(value: T, delay: number): T {
   return debounced;
 }
 
-function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) {
-  const { onOpenEvent } = props;
+function SearchBar(props: { onPick: (ev: CalendarEvent, rect: DOMRect) => void }) {
+  const { onPick } = props;
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CalendarEvent[]>([]);
   const [open, setOpen] = useState(false);
@@ -83,12 +84,15 @@ function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) 
           <button
             type="button"
             aria-label="Clear search"
+            className="shrink-0 rounded-full p-0.5 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700"
             onClick={() => {
               setQuery('');
               setResults([]);
               setOpen(false);
             }}
-          />
+          >
+            <XIcon size={14} aria-hidden="true" />
+          </button>
         )}
       </div>
 
@@ -105,7 +109,7 @@ function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) 
                 type="button"
                 className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-[var(--gcal-text-muted,#70757a)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] dark:text-gray-300 dark:hover:bg-gray-700"
                 onClick={(e) => {
-                  onOpenEvent(ev.id, e.currentTarget.getBoundingClientRect());
+                  onPick(ev, e.currentTarget.getBoundingClientRect());
                   setOpen(false);
                   setQuery('');
                 }}
@@ -142,7 +146,7 @@ export function CalendarHeader(props: {
   onExportCalendar?: () => void;
   onImportCalendar?: (file: File) => void;
   onToggleSidebar?: () => void;
-  onOpenEvent?: (id: string, rect: DOMRect) => void;
+  onPickSearchResult?: (ev: CalendarEvent, rect: DOMRect) => void;
   sidebarOpen?: boolean;
 }) {
   const {
@@ -156,7 +160,7 @@ export function CalendarHeader(props: {
     onExportCalendar,
     onImportCalendar,
     onToggleSidebar,
-    onOpenEvent,
+    onPickSearchResult,
     sidebarOpen = true,
   } = props;
   const titleIsPicker = !sidebarOpen;
@@ -272,7 +276,7 @@ export function CalendarHeader(props: {
 
         {/* Right: Search + ViewSwitcher + Settings + UserMenu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {onOpenEvent && <SearchBar onOpenEvent={onOpenEvent} />}
+          {onPickSearchResult && <SearchBar onPick={onPickSearchResult} />}
 
           <ViewSwitcher view={view} onChange={onChangeView} />
 
