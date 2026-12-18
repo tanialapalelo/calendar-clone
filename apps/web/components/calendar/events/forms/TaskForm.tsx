@@ -1,8 +1,10 @@
 'use client';
 
-import { addDays, addMinutes } from 'date-fns';
+import { addMinutes } from 'date-fns';
 import { useMemo, useState } from 'react';
 import { toLocalDateTimeInputValue } from '@/lib/date';
+import { allDayFields } from '@/lib/events/all-day';
+import { titleForSave } from '@/lib/events/title';
 
 function startOfDayLocal(d: Date) {
   const dt = new Date(d);
@@ -20,7 +22,8 @@ export function TaskForm({ initialDate, onClose, onCreate }: Props) {
   const initialStart = useMemo(() => new Date(initialDate), [initialDate]);
   const initialEnd = useMemo(() => addMinutes(new Date(initialDate), 60), [initialDate]);
   const defaultStart = useMemo(() => startOfDayLocal(initialStart), [initialStart]);
-  const defaultEnd = useMemo(() => addDays(startOfDayLocal(initialEnd), 1), [initialEnd]);
+  // The last day, inclusive: a new all-day task lasts one day.
+  const defaultEnd = useMemo(() => startOfDayLocal(initialEnd), [initialEnd]);
 
   const [title, setTitle] = useState('');
   const [dueStart, setDueStart] = useState(toLocalDateTimeInputValue(defaultStart));
@@ -29,21 +32,17 @@ export function TaskForm({ initialDate, onClose, onCreate }: Props) {
   const [showTime, setShowTime] = useState(false);
 
   function submit() {
-    let startDate: Date;
-    let endDate: Date;
-    if (allDay) {
-      startDate = startOfDayLocal(new Date(dueStart));
-      endDate = addDays(startOfDayLocal(new Date(dueEnd)), 1);
-    } else {
-      startDate = new Date(dueStart);
-      endDate = new Date(dueEnd);
-    }
+    const when = allDay
+      ? allDayFields(dueStart.slice(0, 10), dueEnd.slice(0, 10))
+      : {
+          start: new Date(dueStart).toISOString(),
+          end: new Date(dueEnd).toISOString(),
+        };
 
     onCreate({
       id: crypto.randomUUID(),
-      title,
-      start: startDate.toISOString(),
-      end: endDate.toISOString(),
+      title: titleForSave(title),
+      ...when,
       allDay,
       isTask: true,
       color: '#0B57D0',
@@ -108,10 +107,8 @@ export function TaskForm({ initialDate, onClose, onCreate }: Props) {
               className="rounded-full border px-3 py-1 text-sm hover:bg-gray-100"
               onClick={() => {
                 // revert to all-day
-                const s = startOfDayLocal(new Date(dueStart));
-                const e = addDays(startOfDayLocal(new Date(dueEnd)), 1);
-                setDueStart(toLocalDateTimeInputValue(s));
-                setDueEnd(toLocalDateTimeInputValue(e));
+                setDueStart(toLocalDateTimeInputValue(startOfDayLocal(new Date(dueStart))));
+                setDueEnd(toLocalDateTimeInputValue(startOfDayLocal(new Date(dueEnd))));
                 setAllDay(true);
                 setShowTime(false);
               }}
