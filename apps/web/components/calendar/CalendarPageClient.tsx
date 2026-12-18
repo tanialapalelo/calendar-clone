@@ -54,11 +54,13 @@ export default function CalendarPageClient() {
     updateEvent,
     removeEvent,
     unauthorized,
+    loadFailed,
+    refresh: refreshEvents,
     loading,
     mutating,
   } = useEventsApi(range);
 
-  // True after 6 s of initial loading — signals a likely Render cold-start.
+  // True after 6 s of initial loading: a slow connection or a restarting server.
   const isApiSlow = useSlowConnection(loading);
 
   // ── Filter events by visible calendars ─────────────────────────────────────
@@ -192,7 +194,22 @@ export default function CalendarPageClient() {
       {/* Slow-load banner: shown when the API takes > 6 s to respond, so a long
           wait on a slow connection or a restarting server is not a silent
           skeleton that looks broken. */}
-      {isApiSlow && (
+      {loadFailed && !loading && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-[90] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+        >
+          <span>We could not load your events.</span>
+          <button
+            type="button"
+            className="rounded-full border border-red-300 px-3 py-1 font-semibold hover:bg-red-100 dark:border-red-800 dark:hover:bg-red-900"
+            onClick={() => void refreshEvents()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {isApiSlow && !loadFailed && (
         <div
           role="status"
           aria-live="polite"

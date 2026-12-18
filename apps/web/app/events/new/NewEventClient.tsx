@@ -1,10 +1,11 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { parseISO } from 'date-fns';
+import { useMemo } from 'react';
 import { EventFullscreenForm } from '@/components/calendar/events/forms/EventFullscreenForm';
 import { createEvent, GuestInput, normalizeRuleOnly } from '@/lib/api/events';
 import { ApiError } from '@/lib/api/client';
+import { parseIsoDateOrToday } from '@/lib/date';
 import { useToast } from '@/components/ui/Toast';
 
 export default function NewEventClient() {
@@ -13,7 +14,8 @@ export default function NewEventClient() {
   const { showToast } = useToast();
 
   const dateParam = searchParams?.get('date') ?? undefined;
-  const initialDate = dateParam ? parseISO(`${dateParam}T00:00:00`) : new Date();
+  // A missing or invalid ?date= means today. Memoised so the form's key stays put.
+  const initialDate = useMemo(() => parseIsoDateOrToday(dateParam ?? null), [dateParam]);
 
   // Type guard to assert the UI's guests value matches the GuestInput[] shape
   function isGuestInputArray(x: unknown): x is Array<GuestInput> {

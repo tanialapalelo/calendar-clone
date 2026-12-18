@@ -39,6 +39,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // silent=true skips the skeleton (used after CRUD so the grid doesn't flash)
   const refresh = useCallback(
@@ -47,15 +48,19 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       try {
         const data = await listEvents(range);
         setUnauthorized(false);
+        setLoadFailed(false);
         const email = currentUser.status === 'authenticated' ? currentUser.user.email : undefined;
         setEvents(data.map((e) => apiEventToCalendarEvent(e, email)));
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setUnauthorized(true);
+          setLoadFailed(false);
           setEvents([]);
         } else {
           console.error('[useEventsApi] listEvents failed:', err);
           setUnauthorized(false);
+          // Say so: an empty grid after a failed load looks like "no events".
+          setLoadFailed(true);
         }
       } finally {
         if (!opts?.silent) setLoading(false);
@@ -241,6 +246,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       loading,
       mutating,
       unauthorized,
+      loadFailed,
       refresh,
       addEvent,
       importEvents,
@@ -252,6 +258,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       loading,
       mutating,
       unauthorized,
+      loadFailed,
       refresh,
       addEvent,
       importEvents,

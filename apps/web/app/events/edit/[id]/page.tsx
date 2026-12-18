@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { EventFullscreenForm } from '@/components/calendar/events/forms/EventFullscreenForm';
@@ -36,6 +37,7 @@ export default function EditEventPage() {
 
   const [ev, setEv] = useState<CalendarEvent | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [scopeOpen, setScopeOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
     { type: 'save'; payload: CalendarEvent } | { type: 'delete'; payload: CalendarEvent } | null
@@ -46,6 +48,7 @@ export default function EditEventPage() {
 
     const run = async () => {
       setLoading(true);
+      setLoadError(null);
       const fetchId = occ ? `${id}@${occ}` : id;
 
       try {
@@ -53,7 +56,14 @@ export default function EditEventPage() {
         setEv(apiEventToCalendarEvent(data));
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) router.replace('/login');
-        else console.error('getEvent failed', err);
+        else {
+          console.error('getEvent failed', err);
+          setLoadError(
+            err instanceof ApiError && err.status === 404
+              ? 'We could not find that event. It may have been deleted.'
+              : 'We could not load that event. Please try again.',
+          );
+        }
       } finally {
         setLoading(false);
       }
@@ -132,6 +142,22 @@ export default function EditEventPage() {
       return false;
     }
   };
+
+  if (!loading && !ev && loadError) {
+    return (
+      <EventPageShell title="Edit event">
+        <div className="mx-auto max-w-md py-16 text-center">
+          <p className="text-base text-gray-800 dark:text-gray-100">{loadError}</p>
+          <Link
+            href="/"
+            className="mt-4 inline-block rounded-full bg-[#0B57D0] px-5 py-2 text-sm font-semibold text-white hover:bg-[#044dc2]"
+          >
+            Back to calendar
+          </Link>
+        </div>
+      </EventPageShell>
+    );
+  }
 
   if (loading || !ev) {
     return (
