@@ -33,6 +33,7 @@ import RecurrencePicker from '@/components/calendar/events/RecurrencePicker';
 import ColorPicker from '@/components/calendar/events/ColorPicker';
 import { GuestInput } from '@/lib/api/events';
 import { useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
+import { allDayEndsBeforeStart } from '@/lib/events/all-day';
 
 type GuestEntry = string | { email: string; permissions?: string[] };
 
@@ -507,8 +508,10 @@ export function EventFullscreenForm({
   const validateBeforeSubmit = () => {
     const s = parseISO(start).getTime();
     const e = parseISO(end).getTime();
-    if (e <= s && !allDay) {
-      setSubmitError('End must be after start');
+    if (allDay ? allDayEndsBeforeStart(start, end) : e <= s) {
+      setSubmitError(
+        allDay ? 'The last day cannot be before the first day' : 'End must be after start',
+      );
       return false;
     }
     setSubmitError(null);

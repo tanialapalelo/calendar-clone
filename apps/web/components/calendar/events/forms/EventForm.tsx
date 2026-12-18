@@ -2,6 +2,7 @@
 
 import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
 import { saveEventDraft } from '@/lib/events/draft';
+import { allDayEndsBeforeStart } from '@/lib/events/all-day';
 import { addDays, addMinutes, format, parseISO } from 'date-fns';
 import { KeyboardEvent, useMemo, useState } from 'react';
 import { toLocalDateTimeInputValue } from '@/lib/date';
@@ -133,6 +134,10 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
   }
 
   const validateBeforeSubmit = () => {
+    if (allDay && allDayEndsBeforeStart(start, end)) {
+      setSubmitError('The last day cannot be before the first day');
+      return false;
+    }
     // For timed events ensure end > start
     if (!allDay) {
       const s = new Date(start).getTime();

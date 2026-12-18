@@ -6,6 +6,7 @@ import type { ApiCalendar } from '@/lib/calendars/useCalendarsApi';
 import { CALENDAR_COLORS, getCalendarColor } from '@/lib/calendars/useCalendarsApi';
 import { DatePickerCore } from '@/components/calendar/DatePickerCore';
 import { CreateMenu } from '@/components/calendar/CreateMenu';
+import { useToast } from '@/components/ui/Toast';
 
 // ---------------------------------------------------------------------------
 // CalendarContextMenu — "…" menu per calendar
@@ -230,9 +231,15 @@ export function Sidebar(props: {
   const [newCalOpen, setNewCalOpen] = useState(false);
   const [renamingCal, setRenamingCal] = useState<ApiCalendar | null>(null);
 
+  const { showToast } = useToast();
   const handleDelete = async (cal: ApiCalendar) => {
-    if (confirm(`Delete calendar "${cal.name}" and all its events? This cannot be undone.`)) {
+    if (!confirm(`Delete calendar "${cal.name}" and all its events? This cannot be undone.`))
+      return;
+    try {
       await onDeleteCalendar(cal.id);
+    } catch {
+      // Without this the click did nothing and said nothing.
+      showToast(`Could not delete "${cal.name}". Try again.`, 'error');
     }
   };
 

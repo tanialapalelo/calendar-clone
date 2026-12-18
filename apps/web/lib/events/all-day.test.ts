@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allDayFields } from './all-day';
+import { allDayEndsBeforeStart, allDayFields } from './all-day';
 
 describe('allDayFields', () => {
   it('covers one day: the end is the next midnight, exclusive', () => {
@@ -27,5 +27,14 @@ describe('allDayFields', () => {
 
   it('refuses a date that does not exist, rather than guessing', () => {
     expect(() => allDayFields('not-a-date', '2026-12-19')).toThrow(RangeError);
+  });
+});
+
+describe('allDayEndsBeforeStart', () => {
+  it('is true only when the last day is before the first', () => {
+    expect(allDayEndsBeforeStart('2026-12-24', '2026-12-23')).toBe(true);
+    expect(allDayEndsBeforeStart('2026-12-24', '2026-12-24')).toBe(false);
+    expect(allDayEndsBeforeStart('2026-12-24T00:00', '2026-12-25T00:00')).toBe(false);
+    expect(allDayEndsBeforeStart('2027-01-01', '2026-12-31')).toBe(true);
   });
 });

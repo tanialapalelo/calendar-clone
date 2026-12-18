@@ -21,3 +21,12 @@ export function allDayFields(firstDay: string, lastDayInclusive: string) {
     end: endExclusive.toISOString(),
   };
 }
+
+/**
+ * True when an all-day event's last day is before its first. Both are local
+ * `YYYY-MM-DD...` strings, so comparing the date part as text is enough and
+ * does not depend on the time zone.
+ */
+export function allDayEndsBeforeStart(start: string, end: string): boolean {
+  return end.slice(0, 10) < start.slice(0, 10);
+}
