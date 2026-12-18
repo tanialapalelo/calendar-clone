@@ -14,6 +14,7 @@ import {
 } from '@/lib/api/events';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { ApiError } from '@/lib/api/client';
+import { getInstanceId, updateTargetId } from '@/lib/events/target-id';
 
 // ---------------------------------------------------------------------------
 // Helpers for recurring event ID resolution
@@ -26,15 +27,6 @@ function getMasterIdFromInstanceId(id: string): string | null {
   const iso = id.slice(at + 1);
   if (Number.isNaN(new Date(iso).getTime())) return null;
   return id.slice(0, at);
-}
-
-/** Get the virtual instance ID for a recurring event instance. */
-function getInstanceId(event: CalendarEvent): string | null {
-  if (event.id.includes('@')) return event.id;
-  if (event.recurringEventId && event.originalStartAt) {
-    return `${event.recurringEventId}@${event.originalStartAt}`;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -169,13 +161,8 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   const updateEventById = useCallback(
     async (next: CalendarEvent, scope?: RecurrenceScope) => {
       setMutating(true);
-      const isInstance = !!next.isRecurringInstance && !!next.recurringEventId;
-      const masterId = next.recurringEventId ?? getMasterIdFromInstanceId(next.id) ?? next.id;
-      const instanceId = getInstanceId(next) ?? next.id;
-      // For "this" or "following" scopes on instances, use the instance ID.
-      // For "all" scope or non-recurring, use the master/regular ID.
-      const targetId =
-        isInstance && scope && scope !== 'all' ? instanceId : isInstance ? masterId : next.id;
+      // An occurrence is addressed as itself for every scope (see updateTargetId).
+      const targetId = updateTargetId(next, getInstanceId(next));
 
       try {
         await updateEvent(

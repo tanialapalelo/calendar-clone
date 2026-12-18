@@ -50,7 +50,14 @@ describe('Recurring event edits (e2e)', () => {
       .query({ from, to })
       .set('Cookie', cookie)
       .expect(200);
-    return res.body as Array<{ id: string; title: string; startAt: string }>;
+    return res.body as Array<{
+      id: string;
+      title: string;
+      startAt: string;
+      endAt: string;
+      startDate: string | null;
+      endDate: string | null;
+    }>;
   };
 
   const starts = (rows: Array<{ startAt: string }>) =>
@@ -241,6 +248,100 @@ describe('Recurring event edits (e2e)', () => {
       expect(winter.map((r) => r.title)).toEqual(['NY 9am v2']);
       expect(starts(winter)).toEqual(['2027-01-05T14:00:00.000Z']);
       expect(starts(summer)).toEqual(['2027-06-01T13:00:00.000Z']);
+    });
+  });
+
+  describe('editing all events from a later occurrence (what the web app sends)', () => {
+    const weekly = () =>
+      create({
+        title: 'Weekly sync',
+        startAt: '2027-03-01T09:00:00.000Z',
+        endAt: '2027-03-01T10:00:00.000Z',
+        timeZone: 'UTC',
+        recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO',
+      });
+    const editAll = (
+      id: string,
+      occurrence: string,
+      body: Record<string, unknown>,
+    ) =>
+      request(app.getHttpServer())
+        .patch(
+          `/v1/events/${encodeURIComponent(`${id}@${occurrence}`)}?scope=all`,
+        )
+        .set('Cookie', cookie)
+        .send(body)
+        .expect(200);
+
+    it('keeps the earlier occurrences and the first date of the series', async () => {
+      const master = await weekly();
+      await editAll(master.id, '2027-03-22T09:00:00.000Z', {
+        title: 'Weekly sync v2',
+        startAt: '2027-03-22T09:00:00.000Z',
+        endAt: '2027-03-22T10:00:00.000Z',
+      });
+      const rows = await list(
+        '2027-03-01T00:00:00.000Z',
+        '2027-04-06T00:00:00.000Z',
+      );
+      expect(rows.map((r) => r.title)).toEqual(Array(6).fill('Weekly sync v2'));
+      expect(starts(rows)[0]).toBe('2027-03-01T09:00:00.000Z');
+    });
+
+    it('applies a new time of day and length to every occurrence', async () => {
+      const master = await weekly();
+      await editAll(master.id, '2027-03-22T09:00:00.000Z', {
+        startAt: '2027-03-22T11:30:00.000Z',
+        endAt: '2027-03-22T13:00:00.000Z',
+      });
+      const rows = await list(
+        '2027-03-01T00:00:00.000Z',
+        '2027-03-07T00:00:00.000Z',
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].startAt).toBe('2027-03-01T11:30:00.000Z');
+      expect(rows[0].endAt).toBe('2027-03-01T13:00:00.000Z');
+    });
+
+    it('applies a longer all-day length to the whole series', async () => {
+      const master = await create({
+        title: 'Retreat',
+        allDay: true,
+        startAt: '2027-03-01T00:00:00.000Z',
+        endAt: '2027-03-02T00:00:00.000Z',
+        startDate: '2027-03-01',
+        endDate: '2027-03-02',
+        timeZone: 'UTC',
+        recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO',
+      });
+      await editAll(master.id, '2027-03-15T00:00:00.000Z', {
+        allDay: true,
+        startAt: '2027-03-15T00:00:00.000Z',
+        endAt: '2027-03-18T00:00:00.000Z',
+        startDate: '2027-03-15',
+        endDate: '2027-03-18', // three days
+      });
+      const rows = await list(
+        '2027-03-01T00:00:00.000Z',
+        '2027-03-03T00:00:00.000Z',
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].startDate?.slice(0, 10)).toBe('2027-03-01');
+      expect(rows[0].endDate?.slice(0, 10)).toBe('2027-03-04');
+    });
+
+    it('rejects an end that is not after the start', async () => {
+      const master = await weekly();
+      await request(app.getHttpServer())
+        .patch(
+          `/v1/events/${encodeURIComponent(`${master.id}@2027-03-22T09:00:00.000Z`)}?scope=all`,
+        )
+        .set('Cookie', cookie)
+        .send({
+          startAt: '2027-03-22T09:00:00.000Z',
+          endAt: '2027-03-22T08:00:00.000Z',
+        })
+        .expect(400);
     });
   });
 

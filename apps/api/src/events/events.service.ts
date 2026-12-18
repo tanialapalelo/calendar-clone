@@ -856,6 +856,23 @@ export class EventsService {
         nextEndDateCol = effectiveEndDate
           ? parseDateOnly(effectiveEndDate)
           : null;
+      // An all-day series edited from one of its occurrences keeps its own
+      // first day and takes the length (in days) of the occurrence that was
+      // edited, so making one occurrence three days long does it for all.
+      if (
+        isInstanceScopeAll &&
+        existing.allDay &&
+        existing.startDate &&
+        dto.startDate &&
+        dto.endDate
+      ) {
+        const days =
+          parseDateOnly(dto.endDate).getTime() -
+          parseDateOnly(dto.startDate).getTime();
+        if (days <= 0)
+          throw new BadRequestException('endDate must be after startDate');
+        nextEndDateCol = new Date(existing.startDate.getTime() + days);
+      }
       if (!nextStartDateCol)
         nextStartDateCol = dateOnlyFromInstantInTz(nextStartAtInput, tz);
       nextEndDateCol = ensureEndAfterStartDateExclusive(

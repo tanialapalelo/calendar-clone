@@ -16,14 +16,7 @@ import {
 import { ApiError } from '@/lib/api/client';
 import { RecurrenceScopeModal } from '@/components/calendar/events/RecurrenceScopeModal';
 import { useToast } from '@/components/ui/Toast';
-
-function getInstanceId(event: CalendarEvent): string | null {
-  if (event.id.includes('@')) return event.id;
-  if (event.recurringEventId && event.originalStartAt) {
-    return `${event.recurringEventId}@${event.originalStartAt}`;
-  }
-  return null;
-}
+import { getInstanceId, updateTargetId } from '@/lib/events/target-id';
 
 function getInstanceIdFromRoute(masterId: string, occ: string | null): string | null {
   if (!occ) return null;
@@ -70,16 +63,11 @@ export default function EditEventPage() {
   }, [id, occ, router]);
 
   const handleSave = async (updated: CalendarEvent, scope?: RecurrenceScope) => {
-    const isInstance = updated.isRecurringInstance && updated.recurringEventId;
-    const masterIdFromRoute = id;
-    const instanceId =
-      getInstanceId(updated) ?? getInstanceIdFromRoute(masterIdFromRoute, occ) ?? updated.id;
-    const targetId =
-      isInstance && scope && scope !== 'all'
-        ? instanceId
-        : isInstance
-          ? masterIdFromRoute
-          : updated.id;
+    // An occurrence is addressed as itself for every scope (see updateTargetId).
+    const targetId = updateTargetId(
+      updated,
+      getInstanceId(updated) ?? getInstanceIdFromRoute(id, occ),
+    );
 
     try {
       await updateEvent(
