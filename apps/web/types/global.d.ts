@@ -19,6 +19,8 @@ type CalendarEvent = {
   visibility?: 'public' | 'private' | 'default';
   busyStatus?: 'free' | 'busy';
   recurrence?: string | null;
+  /** IANA zone the event was created in (set on events loaded from the API and on imports with a TZID). */
+  timeZone?: string;
   recurringEventId?: string | null;
   originalStartAt?: string | null;
   isRecurringInstance?: boolean;

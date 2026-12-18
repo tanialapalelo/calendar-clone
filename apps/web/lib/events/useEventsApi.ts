@@ -15,6 +15,7 @@ import {
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { ApiError } from '@/lib/api/client';
 import { getInstanceId, updateTargetId } from '@/lib/events/target-id';
+import { isTimeZone } from '@/lib/events/zoned-time';
 
 // ---------------------------------------------------------------------------
 // Helpers for recurring event ID resolution
@@ -103,8 +104,11 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   };
 
   const addEvent = useCallback(
-    async (evt: CalendarEvent, opts?: { silent?: boolean }) => {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    async (evt: CalendarEvent, opts?: { silent?: boolean; refresh?: boolean }) => {
+      // An imported event that names its zone keeps it; otherwise the browser's.
+      const tz = isTimeZone(evt.timeZone)
+        ? evt.timeZone
+        : Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (!opts?.silent) setMutating(true);
       try {
         await createEvent({
@@ -130,7 +134,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
           meetingUrl: evt.meetingUrl ?? undefined,
           meetingData: evt.meetingData ?? undefined,
         });
-        await refresh({ silent: true });
+        if (opts?.refresh !== false) await refresh({ silent: true });
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
         throw err;
@@ -149,7 +153,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       try {
         for (const evt of evts) {
           try {
-            await addEvent(evt, { silent: true });
+            await addEvent(evt, { silent: true, refresh: false });
           } catch {
             failed++;
           }
