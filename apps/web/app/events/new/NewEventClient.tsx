@@ -82,9 +82,8 @@ export default function NewEventClient() {
       key={initialDate.toISOString()}
       initialDate={initialDate}
       onClose={() => router.push('/')}
-      onCreate={(evt) => {
-        void handleCreate(evt);
-      }}
+      // Return the promise: the form keeps Save disabled until it settles.
+      onCreate={handleCreate}
     />
   );
 }

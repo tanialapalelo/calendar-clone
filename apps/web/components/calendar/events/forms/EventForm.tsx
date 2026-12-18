@@ -67,7 +67,8 @@ type Props = {
   calendars?: ApiCalendar[];
   onClose: () => void;
   // accept full CalendarEvent shape (guests may be strings or objects with permissions)
-  onCreate: (event: CalendarEvent) => void;
+  // Return the request's promise so Save stays disabled until it settles.
+  onCreate: (event: CalendarEvent) => void | Promise<unknown>;
 };
 
 export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) {
@@ -98,6 +99,7 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     : toLocalDateTimeInputValue(defaultEnd);
 
   const [title, setTitle] = useState('');
+  const [saving, setSaving] = useState(false);
   const [start, setStart] = useState(initialStartInput);
   const [end, setEnd] = useState(initialEndInput);
   const [showTime, setShowTime] = useState(initialHasTime);
@@ -143,8 +145,8 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     return true;
   };
 
-  const submit = () => {
-    if (!validateBeforeSubmit()) return;
+  const submit = async () => {
+    if (saving || !validateBeforeSubmit()) return;
 
     // Normalize guests to the API-friendly shape (string or {email, permissions})
     const mappedGuests = normalizeGuests(guests, guestPermissions);
@@ -204,7 +206,12 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     // transient flag to request meeting generation
     payload.addMeeting = addMeeting || undefined;
 
-    onCreate(payload);
+    setSaving(true);
+    try {
+      await onCreate(payload);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const addGuest = () => {
@@ -435,8 +442,10 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
         </button>
         <button
           type="button"
-          className="rounded-3xl bg-[#0B57D0] px-4 py-2 text-sm text-white hover:bg-[#044dc2]"
-          onClick={submit}
+          className="rounded-3xl bg-[#0B57D0] px-4 py-2 text-sm text-white hover:bg-[#044dc2] disabled:opacity-60"
+          onClick={() => void submit()}
+          disabled={saving}
+          aria-busy={saving}
         >
           Save
         </button>

@@ -136,9 +136,7 @@ export function CreateEventModal({
             initialDate={initialDate}
             calendars={calendars}
             onClose={onClose}
-            onCreate={(ev) => {
-              void createAndMaybeClose(ev);
-            }}
+            onCreate={createAndMaybeClose}
           />
         )}
         {mode === 'task' && (

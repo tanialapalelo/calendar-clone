@@ -157,7 +157,7 @@ export default function EditEventPage() {
             setScopeOpen(true);
             return;
           }
-          void handleSave(e);
+          return handleSave(e);
         }}
         onDelete={(eventId) => {
           if (!ev) return;
