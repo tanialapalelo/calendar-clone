@@ -62,14 +62,14 @@ function SearchBar(props: { onPick: (ev: CalendarEvent, rect: DOMRect) => void }
 
   return (
     <div ref={containerRef} className="relative hidden sm:block">
-      <div className="flex items-center gap-2 rounded-full bg-gray-100 px-3 py-1.5 dark:bg-gray-800">
+      <div className="flex items-center gap-2 rounded-full bg-gray-100 px-3 py-1.5 focus-within:ring-2 focus-within:ring-[#0B57D0] dark:bg-gray-800">
         <SearchIcon size={15} className="shrink-0 text-gray-500" />
         <input
           type="search"
           aria-label="Search events"
           placeholder="Search events"
           value={query}
-          className="w-48 bg-transparent text-sm text-gray-700 placeholder-gray-400 outline-none dark:text-gray-200"
+          className="w-32 bg-transparent text-sm text-gray-700 placeholder-gray-400 outline-none lg:w-48 dark:text-gray-200"
           onChange={(e) => {
             const v = e.target.value;
             setQuery(v);
@@ -202,9 +202,12 @@ export function CalendarHeader(props: {
 
   return (
     <>
-      <header className="flex items-center justify-between gap-2 px-3 py-2 text-xs sm:px-4 sm:py-3 md:text-base">
-        {/* Left: Hamburger + logo + Today + prev/next + title */}
-        <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+      <header className="flex flex-wrap items-center gap-x-1 gap-y-1 px-3 py-2 text-xs sm:flex-nowrap sm:justify-between sm:gap-2 sm:px-4 sm:py-3 md:text-base">
+        {/* Left: Hamburger + logo + Today + prev/next + title.
+            On a phone this group dissolves into the header row (display: contents)
+            so the title can drop to a row of its own instead of colliding with the
+            view switcher. */}
+        <div className="contents sm:flex sm:min-w-0 sm:items-center sm:gap-2">
           <button
             type="button"
             className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-gray-100 sm:h-10 sm:w-10 dark:hover:bg-gray-700"
@@ -219,7 +222,7 @@ export function CalendarHeader(props: {
             <span className="font-bold text-white">{format(new Date(), 'd')}</span>
           </div>
 
-          <span className="hidden font-medium text-gray-700 sm:inline dark:text-gray-300">
+          <span className="hidden font-medium text-gray-700 lg:inline dark:text-gray-300">
             Calendar
           </span>
 
@@ -257,7 +260,7 @@ export function CalendarHeader(props: {
               onClick={openPicker}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
-              className="group flex items-center gap-1 rounded-full px-0 py-1 hover:bg-gray-100 sm:px-2 dark:hover:bg-gray-700"
+              className="group order-last flex min-w-0 basis-full items-center gap-1 rounded-full px-0 py-1 hover:bg-gray-100 sm:order-none sm:basis-auto sm:px-2 dark:hover:bg-gray-700"
             >
               <span className="truncate font-semibold text-gray-900 dark:text-gray-100">
                 {title}
@@ -268,14 +271,14 @@ export function CalendarHeader(props: {
               />
             </button>
           ) : (
-            <span className="truncate px-2 py-1 font-semibold text-gray-900 dark:text-gray-100">
+            <span className="order-last min-w-0 basis-full truncate px-0 py-1 font-semibold text-gray-900 sm:order-none sm:basis-auto sm:px-2 dark:text-gray-100">
               {title}
             </span>
           )}
         </div>
 
         {/* Right: Search + ViewSwitcher + Settings + UserMenu */}
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0 sm:gap-2">
           {onPickSearchResult && <SearchBar onPick={onPickSearchResult} />}
 
           <ViewSwitcher view={view} onChange={onChangeView} />

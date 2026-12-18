@@ -74,6 +74,16 @@ export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDel
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose, scopeOpen, confirmDeleteOpen]);
 
+  // Escape closes just the delete confirmation, leaving the popover open.
+  useEffect(() => {
+    if (!confirmDeleteOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmDeleteOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmDeleteOpen]);
+
   // Click outside to close
   useEffect(() => {
     if (!open) return;
@@ -247,14 +257,16 @@ export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDel
         <div className="m-2 flex justify-end gap-1">
           <button
             type="button"
-            className="rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100"
+            aria-label="Edit event"
+            className="rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
             onClick={editEvent}
           >
-            <PencilIcon size={16} />
+            <PencilIcon size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className="rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100"
+            aria-label="Delete event"
+            className="rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
             onClick={() => {
               if (event.isRecurringInstance) {
                 setPendingAction({
@@ -268,14 +280,15 @@ export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDel
               setConfirmDeleteOpen(true);
             }}
           >
-            <Trash2Icon size={16} />
+            <Trash2Icon size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className="ml-3 rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100"
+            aria-label="Close"
+            className="ml-3 rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
             onClick={onClose}
           >
-            <XIcon size={16} />
+            <XIcon size={16} aria-hidden="true" />
           </button>
         </div>
         <div className="items-start justify-between gap-3 px-4 py-2">
@@ -284,8 +297,8 @@ export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDel
               className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm"
               style={{ background: event.color ?? 'var(--gcal-blue)' }}
             />
-            <div>
-              <div className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold break-words text-gray-900 dark:text-gray-100">
                 {event.title}
               </div>
               <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-300">{formattedDate}</div>
@@ -432,9 +445,19 @@ export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDel
 
       {confirmDeleteOpen && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="text-lg font-semibold text-gray-900">Delete event?</div>
-            <p className="mt-2 text-sm text-gray-600">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-title"
+            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-gray-800"
+          >
+            <div
+              id="confirm-delete-title"
+              className="text-lg font-semibold text-gray-900 dark:text-gray-100"
+            >
+              Delete event?
+            </div>
+            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
               &ldquo;{event.title}&rdquo; will be permanently deleted.
             </p>
             <div className="mt-6 flex justify-end gap-3">

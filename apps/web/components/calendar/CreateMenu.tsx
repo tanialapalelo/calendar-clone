@@ -34,6 +34,8 @@ type Props = {
   onSelect: (kind: CreateKind) => void;
   /** Circular FAB without label (for collapsed sidebar or mobile floating button) */
   collapsed?: boolean;
+  /** Which way the menu opens. A button at the bottom of the screen needs 'up'. */
+  placement?: 'down' | 'up';
 };
 
 /**
@@ -42,7 +44,7 @@ type Props = {
  * - Defers document listener attach so the opening click isn't immediately caught
  * - Disabled items remain visible to signal upcoming features
  */
-export function CreateMenu({ onSelect, collapsed = false }: Props) {
+export function CreateMenu({ onSelect, collapsed = false, placement = 'down' }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -93,8 +95,14 @@ export function CreateMenu({ onSelect, collapsed = false }: Props) {
       {open && (
         <div
           role="menu"
-          className="absolute top-full left-0 z-40 mt-2 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-xl border border-[var(--gcal-border,#dadce0)] bg-white py-1 shadow-xl sm:w-56 dark:border-gray-700 dark:bg-gray-800"
-          style={{ left: 0 }}
+          className={[
+            'absolute z-40 overflow-hidden rounded-xl border border-[var(--gcal-border,#dadce0)] bg-white py-1 shadow-xl dark:border-gray-700 dark:bg-gray-800',
+            // Down: as wide as the button it hangs from (so it fits a narrow drawer).
+            // Up: from a floating button, anchored to its right edge.
+            placement === 'up'
+              ? 'right-0 bottom-full mb-2 w-56'
+              : 'top-full left-0 mt-2 w-full min-w-[12rem] sm:w-56',
+          ].join(' ')}
         >
           {ITEMS.map(({ kind, label, Icon, disabled, disabledHint }) => (
             <button

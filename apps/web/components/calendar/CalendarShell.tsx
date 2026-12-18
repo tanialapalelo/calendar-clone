@@ -1,7 +1,7 @@
 'use client';
 
 import { addDays, addMonths, addWeeks, addYears } from 'date-fns';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CalendarHeader } from './CalendarHeader';
 import { CreateMenu } from './CreateMenu';
@@ -60,6 +60,13 @@ export function CalendarShell(props: {
 
   const isMobile = useIsMobile();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // On a phone the sidebar is a drawer over the calendar. It starts closed:
+  // opening on every load dims the calendar until the backdrop is tapped.
+  useEffect(() => {
+    // Follows the viewport (which is only known after mount) into the closed state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile]);
 
   const onToday = () => onChangeDate(new Date());
 
@@ -123,7 +130,8 @@ export function CalendarShell(props: {
         <aside
           aria-hidden={!sidebarOpen}
           className={[
-            'shrink-0 overflow-hidden transition-[width] duration-200 ease-in-out',
+            // Phones use the drawer below instead of this inline sidebar.
+            'hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-in-out sm:block',
             sidebarOpen ? 'w-44 sm:w-56' : 'w-0',
           ].join(' ')}
         >
@@ -142,8 +150,15 @@ export function CalendarShell(props: {
           Floats above the main calendar at the top-left, matching Google.
         */}
         {!sidebarOpen && (
-          <div className="absolute top-3 left-3 z-30">
+          <div className="absolute top-3 left-3 z-30 hidden sm:block">
             <CreateMenu collapsed onSelect={(kind) => onCreateEvent(date, kind)} />
+          </div>
+        )}
+
+        {/* PHONE CREATE BUTTON — bottom right, where it covers the least. */}
+        {!sidebarOpen && (
+          <div className="fixed right-4 bottom-4 z-30 sm:hidden">
+            <CreateMenu collapsed placement="up" onSelect={(kind) => onCreateEvent(date, kind)} />
           </div>
         )}
 

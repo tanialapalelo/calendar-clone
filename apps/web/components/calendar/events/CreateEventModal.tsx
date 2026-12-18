@@ -66,7 +66,7 @@ export function CreateEventModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex w-full items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex w-full items-center justify-center bg-black/40 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-event-modal-title"
@@ -77,7 +77,7 @@ export function CreateEventModal({
     >
       <div
         ref={containerRef}
-        className="w-full max-w-md rounded-lg bg-[var(--gcal-bg-app,#F0F4F9)] shadow-lg dark:bg-gray-800"
+        className="max-h-full w-full max-w-md overflow-y-auto rounded-lg bg-[var(--gcal-bg-app,#F0F4F9)] shadow-lg dark:bg-gray-800"
       >
         <h2 id="create-event-modal-title" className="sr-only">
           Create {mode}
