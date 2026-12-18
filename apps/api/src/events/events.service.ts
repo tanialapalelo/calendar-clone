@@ -42,6 +42,22 @@ import { applyExceptionToInstance } from './recurrence/exceptions';
 import { expandRecurringMaster, masterToInstance } from './recurrence/expand';
 import type { RecurrenceScope } from './recurrence/scope';
 
+/**
+ * JSON with object keys in sorted order. Postgres jsonb does not keep key
+ * order, so two equal values can serialise differently after a round trip.
+ */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : v,
+  );
+}
+
 /** Escapes LIKE wildcards so a search for "100%" or "_" matches those characters. */
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
@@ -863,38 +879,47 @@ export class EventsService {
       ? fromZonedTime(naiveFromDateColumn(nextEndDateCol!), tz)
       : nextEndAtInput;
 
-    const updatePromise = this.prisma.event.update({
-      where: { id: existing.id },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description }
-          : {}),
-        ...(dto.location !== undefined ? { location: dto.location } : {}),
-        ...(dto.color !== undefined ? { color: dto.color } : {}),
-        ...(dto.guests !== undefined ? { guests: dto.guests } : {}),
-        ...(dto.notifications !== undefined
-          ? { notifications: dto.notifications as Prisma.InputJsonValue }
-          : {}),
-        ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
-        ...(dto.busyStatus !== undefined ? { busyStatus: dto.busyStatus } : {}),
-        ...(dto.allDay !== undefined ? { allDay: dto.allDay } : {}),
-        ...(dto.timeZone !== undefined ? { timeZone: dto.timeZone } : {}),
-        ...(dto.recurrenceTimeZone !== undefined
-          ? { recurrenceTimeZone: dto.recurrenceTimeZone }
-          : dto.timeZone !== undefined
-            ? { recurrenceTimeZone: dto.timeZone }
+    const updatePromise = this.prisma.event
+      .update({
+        where: { id: existing.id },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.description !== undefined
+            ? { description: dto.description }
             : {}),
-        ...(nextRecurrenceRule !== undefined
-          ? { recurrenceRule: nextRecurrenceRule }
-          : {}),
-        startAt: normalizedStartAt,
-        endAt: normalizedEndAt,
-        startDate: nextStartDateCol,
-        endDate: nextEndDateCol,
-      },
-      select: EVENT_SELECT,
-    });
+          ...(dto.location !== undefined ? { location: dto.location } : {}),
+          ...(dto.color !== undefined ? { color: dto.color } : {}),
+          ...(dto.guests !== undefined ? { guests: dto.guests } : {}),
+          ...(dto.notifications !== undefined
+            ? { notifications: dto.notifications as Prisma.InputJsonValue }
+            : {}),
+          ...(dto.visibility !== undefined
+            ? { visibility: dto.visibility }
+            : {}),
+          ...(dto.busyStatus !== undefined
+            ? { busyStatus: dto.busyStatus }
+            : {}),
+          ...(dto.allDay !== undefined ? { allDay: dto.allDay } : {}),
+          ...(dto.timeZone !== undefined ? { timeZone: dto.timeZone } : {}),
+          ...(dto.recurrenceTimeZone !== undefined
+            ? { recurrenceTimeZone: dto.recurrenceTimeZone }
+            : dto.timeZone !== undefined
+              ? { recurrenceTimeZone: dto.timeZone }
+              : {}),
+          ...(nextRecurrenceRule !== undefined
+            ? { recurrenceRule: nextRecurrenceRule }
+            : {}),
+          startAt: normalizedStartAt,
+          endAt: normalizedEndAt,
+          startDate: nextStartDateCol,
+          endDate: nextEndDateCol,
+        },
+        select: EVENT_SELECT,
+      })
+      .then(async (updated) => {
+        await this.forgetStaleReminders(existing, updated, dto);
+        return updated;
+      });
 
     // After update completes, possibly generate meeting if requested. We return the updated event promise but also chain meeting generation side-effect.
     return (async () => {
@@ -921,6 +946,53 @@ export class EventsService {
       });
       return refreshed ?? updated;
     })();
+  }
+
+  /**
+   * A reminder is sent at most once per (event, reminder). After an edit that
+   * moves the event, every reminder is due again; after one that changes a
+   * reminder, only that one is. An edit that touches neither (a new title)
+   * must not make an already-sent reminder go out a second time.
+   */
+  private async forgetStaleReminders(
+    before: { startAt: Date; endAt: Date; notifications: unknown },
+    after: { id: string; startAt: Date; endAt: Date },
+    dto: UpdateEventDto,
+  ): Promise<void> {
+    const moved =
+      before.startAt.getTime() !== after.startAt.getTime() ||
+      before.endAt.getTime() !== after.endAt.getTime();
+    if (moved) {
+      await this.prisma.eventReminderDelivery.deleteMany({
+        where: { eventId: after.id },
+      });
+      return;
+    }
+    if (dto.notifications === undefined) return;
+
+    const key = stableJson;
+    const previous = new Map<string, string>();
+    if (Array.isArray(before.notifications)) {
+      for (const n of before.notifications as Array<{ id?: unknown }>) {
+        if (typeof n?.id === 'string') previous.set(n.id, key(n));
+      }
+    }
+    const changed = (dto.notifications as Array<{ id?: unknown }>)
+      .filter((n) => typeof n?.id === 'string')
+      .filter((n) => previous.get(n.id as string) !== key(n))
+      .map((n) => n.id as string);
+    // Reminders that were removed or edited lose their record too.
+    const removed = [...previous.keys()].filter(
+      (id) =>
+        !(dto.notifications as Array<{ id?: unknown }>).some(
+          (n) => n?.id === id,
+        ),
+    );
+    const ids = [...changed, ...removed];
+    if (ids.length === 0) return;
+    await this.prisma.eventReminderDelivery.deleteMany({
+      where: { eventId: after.id, notificationId: { in: ids } },
+    });
   }
 
   // Helper: generate a Jitsi meeting URL and persist to the event if requested by DTO
