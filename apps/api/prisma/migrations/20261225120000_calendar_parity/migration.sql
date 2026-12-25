@@ -145,7 +145,7 @@ UPDATE "Invitation" SET "email" = lower("email") WHERE "email" <> lower("email")
 -- Editing the guests of an event only changed its "guests" column. Attendee
 -- rows are the one list now, so they are brought in line with it. Rows newer
 -- than the last edit (an invitation or an answer after it) are left alone.
-CREATE TEMPORARY TABLE "_saved_guests" ON COMMIT DROP AS
+CREATE TEMPORARY TABLE "_saved_guests" AS
 SELECT e."id" AS "eventId",
        lower(trim(CASE jsonb_typeof(item) WHEN 'string' THEN item #>> '{}' ELSE item ->> 'email' END)) AS "email",
        CASE WHEN jsonb_typeof(item -> 'permissions') = 'array' THEN item -> 'permissions' END AS "permissions"
@@ -176,3 +176,5 @@ JOIN "User" u ON u."id" = c."ownerId"
 WHERE g."email" ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
   AND g."email" <> lower(u."email")
 ON CONFLICT ("eventId", "email") DO NOTHING;
+
+DROP TABLE "_saved_guests";
