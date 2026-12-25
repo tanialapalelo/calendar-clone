@@ -13,12 +13,16 @@ const ENTITIES: Record<string, string> = {
  * again before putting it in HTML.
  */
 export function htmlToText(html: string): string {
+  // No pattern here may rescan the same characters: this runs on whole
+  // calendars at once, on text that anybody may have written.
   return html
-    .replace(/<li[^>]*>/gi, '- ')
+    .replace(/<li[^<>]*>/gi, '- ')
     .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, '\n')
     .replace(/<[/!]?[a-z-][^<>]*>/gi, '')
     .replace(/&(nbsp|lt|gt|quot|#39|amp);/g, (m) => ENTITIES[m] ?? m)
-    .replace(/[ \t]+\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

@@ -142,6 +142,13 @@ export class AuthService {
       this.prisma.invitation.deleteMany({ where: { email: user.email } }),
       this.prisma.eventAttendee.deleteMany({ where: { email: user.email } }),
       this.prisma.calendarShare.deleteMany({ where: { email: user.email } }),
+      this.prisma.event.updateMany({
+        where: { bookedBy: user.email },
+        data: { bookedBy: null },
+      }),
+      // A column older versions kept guests in. Nothing reads it any more.
+      this.prisma.$executeRaw`UPDATE "Event" SET "guests" = NULL
+        WHERE position(${user.email.toLowerCase()} in lower("guests"::text)) > 0`,
       this.prisma.user.delete({ where: { id: userId } }),
     ]);
     this.logger.log('account deleted');

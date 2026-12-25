@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import type { EventInstance, EventRow } from './event-select';
 
 /** What one person may do with a calendar someone else owns. */
@@ -34,6 +35,8 @@ export function attendeeOf(viewer: Viewer, ev: WithOwner) {
 /** Null when this person has nothing to do with the event. */
 export function accessTo(viewer: Viewer, ev: WithOwner): Access | null {
   if (ev.calendar.ownerId === viewer.id) return 'owner';
+  // And the other way round: a demo account only ever has its own events.
+  if (viewer.isDemo) return null;
   const role = viewer.roles.get(ev.calendarId);
   const guest = attendeeOf(viewer, ev);
   // Demo accounts are anonymous, so a demo event never reaches a real person.
@@ -72,10 +75,22 @@ export function canInviteTo(
   );
 }
 
+/**
+ * What somebody invited by a guest may do: never more than the guest who
+ * invited them, and never change the event.
+ */
+export function permissionsToPassOn(
+  viewer: Viewer,
+  ev: WithOwner,
+): GuestPermission[] {
+  const own = permissionsOf(attendeeOf(viewer, ev)?.permissions);
+  return DEFAULT_PERMISSIONS.filter((p) => own.includes(p));
+}
+
 /** What a client receives. Everything a viewer may not see is already gone. */
 export type EventView = Omit<
   EventInstance,
-  'calendar' | 'attendees' | 'guests'
+  'calendar' | 'attendees' | 'guests' | 'bookedBy'
 > & {
   access: Access;
   canEdit: boolean;
@@ -105,15 +120,35 @@ export function presentEvent(
   // Tasks are personal, like in Google Calendar: sharing never shows them.
   if (ev.kind === 'task' && access !== 'owner') return null;
 
-  const { calendar, attendees, guests: _raw, ...rest } = ev;
+  const { calendar, attendees, guests: _raw, bookedBy: _by, ...rest } = ev;
   void _raw;
+  void _by;
   const masked =
     access === 'freeBusy' ||
     (access === 'reader' && ev.visibility === 'private');
   if (masked) {
     if (ev.busyStatus === 'free') return null;
+    // Written out in full, so a new column is never shown by accident. The id
+    // is a stand-in: a real one tells which blocks belong to one series.
     return {
-      ...rest,
+      id: `busy-${createHash('sha256').update(ev.id).digest('hex').slice(0, 24)}`,
+      calendarId: ev.calendarId,
+      kind: ev.kind,
+      allDay: ev.allDay,
+      startAt: ev.startAt,
+      endAt: ev.endAt,
+      startDate: ev.startDate,
+      endDate: ev.endDate,
+      busyStatus: ev.busyStatus,
+      timeZone: null,
+      recurrenceTimeZone: null,
+      recurringEventId: null,
+      originalStartAt: null,
+      isRecurringInstance: false,
+      createdAt: ev.startAt,
+      updatedAt: ev.startAt,
+      completedAt: null,
+      sequence: 0,
       title: 'Busy',
       description: null,
       location: null,

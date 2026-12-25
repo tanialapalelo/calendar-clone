@@ -2,6 +2,8 @@ import {
   Controller,
   Get,
   Header,
+  HttpException,
+  HttpStatus,
   NotFoundException,
   Param,
   Req,
@@ -13,6 +15,7 @@ import type { Response } from 'express';
 import type { RequestWithUser } from '../auth/auth.types';
 import { JwtCookieGuard } from '../auth/jwt-cookie.guard';
 import { CalendarsService } from '../calendars/calendars.service';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
 import { EventsService } from './events.service';
 import { buildIcs } from './ical';
 
@@ -22,6 +25,7 @@ export class FeedsController {
   constructor(
     private readonly events: EventsService,
     private readonly calendars: CalendarsService,
+    private readonly limiter: GlobalLimiter,
   ) {}
 
   @Get('calendars/:id/export.ics')
@@ -48,6 +52,12 @@ export class FeedsController {
   async feed(@Param('token') token: string, @Res() res: Response) {
     const calendar = await this.calendars.byFeedToken(token);
     if (!calendar) throw new NotFoundException('Feed not found');
+    // Apps ask a few times a day. Writing a large calendar is real work.
+    if (!this.limiter.take(`feed:${calendar.id}`, 60, 60 * 60_000))
+      throw new HttpException(
+        'This calendar was asked for too often. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     const ics = buildIcs(await this.events.icsSources([calendar.id]), {
       name: calendar.name,
     });

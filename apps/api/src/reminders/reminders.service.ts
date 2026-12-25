@@ -1,6 +1,7 @@
 import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
 import { isSuppressedRecipient } from '../mailer/recipient';
@@ -23,6 +24,8 @@ const LOCK_LEASE_MS = 10 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const LOOKAHEAD_MS = 90 * DAY_MS;
 const PAGE_SIZE = 200;
+/** Reminder emails one account gets in a day. */
+const MAX_PER_OWNER_PER_DAY = 50;
 
 /** What a reminder needs to know about an event, or one occurrence of a series. */
 type Upcoming = Pick<
@@ -49,6 +52,7 @@ export class RemindersService implements BeforeApplicationShutdown {
     private readonly prisma: PrismaService,
     private readonly mailer: MailerService,
     private readonly locks: SchedulerLockService,
+    private readonly limiter: GlobalLimiter,
   ) {}
 
   /** The in-process scheduler: once a minute. */
@@ -142,15 +146,22 @@ export class RemindersService implements BeforeApplicationShutdown {
         ) {
           continue;
         }
+        // The app's daily email is shared by everybody: one account gets a part.
+        const mine = `reminders:${event.calendar.ownerId}`;
         for (const upcoming of await this.upcoming(event, now)) {
           for (const item of computeDueReminders(upcoming, now)) {
             if (!this.mailer.hasCapacity()) return;
+            if (!this.limiter.hasCapacity(mine, MAX_PER_OWNER_PER_DAY, DAY_MS))
+              continue;
             const outcome = await this.sendOne(
               upcoming,
               event.calendar.owner.email,
               item,
             );
-            if (outcome === 'sent') tally.sent += 1;
+            if (outcome === 'sent') {
+              tally.sent += 1;
+              this.limiter.take(mine, MAX_PER_OWNER_PER_DAY, DAY_MS);
+            }
             if (outcome === 'failed') tally.failed += 1;
           }
         }

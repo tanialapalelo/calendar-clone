@@ -24,6 +24,8 @@ import { GUEST_PERMISSIONS, permissionsOf, Viewer } from './access';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+/** Emails one organizer can cause to one address in a day. */
+const MAILS_PER_GUEST_PER_DAY = 20;
 /** How many emails to one event's guests may be on their way at once. */
 const PARALLEL_MAILS = 5;
 
@@ -93,17 +95,32 @@ export class GuestsService {
    */
   private takeQuota(userId: string, count: number): boolean {
     if (count === 0) return true;
-    return this.limiter.take(
-      `invites:${userId}`,
-      intFromEnv('INVITES_PER_USER_PER_HOUR', 40),
-      HOUR_MS,
-      count,
+    const perHour = intFromEnv('INVITES_PER_USER_PER_HOUR', 40);
+    return (
+      this.limiter.take(`invites:${userId}`, perHour, HOUR_MS, count) &&
+      // The app's daily email is shared by everybody: one account gets a part.
+      this.limiter.take(`invites-day:${userId}`, perHour * 3, DAY_MS, count)
     );
   }
 
-  /** Refuses up front, before anything is saved, when the cap is used up. */
+  /** One sender cannot fill one inbox, however often an event changes. */
+  private mayMail(ownerId: string, email: string): boolean {
+    return this.limiter.take(
+      `mail-to:${ownerId}:${email}`,
+      MAILS_PER_GUEST_PER_DAY,
+      DAY_MS,
+    );
+  }
+
+  /**
+   * Refuses up front, before anything is saved, when the cap is used up. Also
+   * for people who are added without an email: the event shows up on their
+   * calendar all the same.
+   */
   reserve(viewer: Viewer, count: number): void {
-    if (viewer.isDemo) return; // demo guests are stored but never mailed
+    // Demo accounts only have their own events, whose guests are stored but
+    // never told.
+    if (viewer.isDemo) return;
     if (!this.takeQuota(viewer.id, count)) {
       throw new HttpException(
         'Too many invitations sent recently. Please try again later.',
@@ -160,7 +177,18 @@ export class GuestsService {
     if (!source) throw new NotFoundException('Event not found');
     const ev = source.event;
     const owner = ev.calendar.owner;
-    const people = guests.filter((g) => g.email !== owner.email);
+    // Someone who said no is not asked again: only they can change that.
+    const saidNo = new Set(
+      ev.attendees
+        .filter((a) => a.hidden || a.rsvp === 'declined')
+        .map((a) => a.email),
+    );
+    const people = guests.filter(
+      (g) => g.email !== owner.email && !saidNo.has(g.email),
+    );
+    const refused = guests
+      .filter((g) => saidNo.has(g.email))
+      .map((g) => ({ email: g.email, error: 'This person said no' }));
     const known = new Set(ev.attendees.map((a) => a.email));
     if (new Set([...known, ...people.map((g) => g.email)]).size > MAX_GUESTS) {
       throw new BadRequestException(
@@ -176,16 +204,13 @@ export class GuestsService {
           rsvp: 'needsAction',
           permissions: guest.permissions,
         },
-        // Inviting someone again keeps their answer and shows it to them again.
-        update: {
-          hidden: false,
-          ...(guest.permissions ? { permissions: guest.permissions } : {}),
-        },
+        // Inviting someone again keeps their answer.
+        update: guest.permissions ? { permissions: guest.permissions } : {},
       });
     }
     if (owner.isDemo) return people.map((g) => ({ email: g.email }));
 
-    return inBatches(people, async ({ email }) => {
+    const invited = await inBatches(people, async ({ email }) => {
       try {
         const invitation = await this.prisma.invitation.create({
           data: {
@@ -195,7 +220,8 @@ export class GuestsService {
             expiresAt: this.tokenExpiry(ev),
           },
         });
-        if (opts.mail === false) return { email, invitationId: invitation.id };
+        if (opts.mail === false || !this.mayMail(ev.calendar.ownerId, email))
+          return { email, invitationId: invitation.id };
         const sent = await this.mailer.sendInvitation(
           this.mailEvent(ev),
           email,
@@ -214,6 +240,7 @@ export class GuestsService {
         return { email, error: 'Could not send this invitation' };
       }
     });
+    return [...invited, ...refused];
   }
 
   /** The endpoint behind "invite people": explicit, so problems are reported. */
@@ -319,6 +346,7 @@ export class GuestsService {
         return;
       }
       await inBatches(people, async ({ email }) => {
+        if (!this.mayMail(ev.calendar.ownerId, email)) return;
         const token = await this.tokenFor(ev, email);
         await this.mailer.sendEventUpdate(
           this.mailEvent(ev),
@@ -469,7 +497,7 @@ export class GuestsService {
   private async releaseBooking(eventId: string, email: string): Promise<void> {
     const source = await this.load(eventId);
     const ev = source?.event;
-    if (!ev?.scheduleId || ev.attendees[0]?.email !== email) return;
+    if (!ev?.bookedBy || ev.bookedBy !== email) return;
     await this.prisma.event.update({
       where: { id: eventId },
       data: { deletedAt: new Date(), sequence: { increment: 1 } },

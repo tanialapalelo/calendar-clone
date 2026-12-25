@@ -134,6 +134,8 @@ model Event {
 
   // Set on an event that was booked through a public booking page.
   scheduleId String?
+  /// Address of the visitor who booked this time. When they say no, it is free again.
+  bookedBy    String?
   schedule   AppointmentSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
 
   // recurrence exceptions (per-occurrence overrides/cancellations)

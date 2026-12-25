@@ -5,6 +5,7 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -116,6 +117,7 @@ export class BookDto {
   name!: string;
 
   @IsEmail()
+  @Matches(/^[^\s"]+$/)
   @MaxLength(254)
   email!: string;
 

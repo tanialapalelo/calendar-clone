@@ -11,6 +11,7 @@ import {
 import { isRuleOccurrence, occurrencesBetween } from './rule';
 import { applyExceptionToInstance } from './exceptions';
 import { exceptionKey, makeInstanceId } from './instance-id';
+import { withLocalUntil } from '../rrule-until';
 
 // Small gated debug helper: prints only when DEBUG_RECURRENCE=1 and NODE_ENV=test.
 const DEBUG_RECURRENCE_ENABLED =
@@ -35,7 +36,6 @@ export function masterToInstance(ev: EventRow): EventInstance {
       allDay: true,
       startAt,
       endAt,
-      recurrenceRule: null,
       recurringEventId: null,
       originalStartAt: null,
       isRecurringInstance: false,
@@ -47,6 +47,33 @@ export function masterToInstance(ev: EventRow): EventInstance {
     originalStartAt: null,
     isRecurringInstance: false,
   };
+}
+
+type SeriesRow = Pick<
+  EventRow,
+  | 'recurrenceRule'
+  | 'recurrenceTimeZone'
+  | 'timeZone'
+  | 'allDay'
+  | 'startAt'
+  | 'startDate'
+>;
+
+/** True when the series really has an occurrence that starts at `at`. */
+export function isOccurrenceOf(ev: SeriesRow, at: Date): boolean {
+  if (!ev.recurrenceRule) return false;
+  const tz = ev.recurrenceTimeZone ?? ev.timeZone ?? 'UTC';
+  const naive = (d: Date) =>
+    ev.allDay
+      ? naiveFromDateColumn(dateOnlyFromInstantInTz(d, tz))
+      : toLocalNaiveInTz(d, tz);
+  return isRuleOccurrence(
+    withLocalUntil(ev.recurrenceRule, tz, ev.allDay),
+    ev.allDay && ev.startDate
+      ? naiveFromDateColumn(ev.startDate)
+      : naive(ev.startAt),
+    naive(at),
+  );
 }
 
 type Occurrence = { utc: Date; naive: Date };
@@ -62,6 +89,7 @@ function withMovedOccurrences(
   generated: Occurrence[],
   ev: EventRow,
   exceptionMap: Map<string, ExceptionRow>,
+  ruleOnly: string,
   masterStartNaive: Date,
   naiveOf: (utc: Date) => Date,
 ): Occurrence[] {
@@ -72,7 +100,7 @@ function withMovedOccurrences(
     const t = ex.originalStartAt.getTime();
     if (byTime.has(t)) continue;
     const naive = naiveOf(ex.originalStartAt);
-    if (isRuleOccurrence(ev.recurrenceRule!, masterStartNaive, naive)) {
+    if (isRuleOccurrence(ruleOnly, masterStartNaive, naive)) {
       byTime.set(t, { utc: ex.originalStartAt, naive });
     }
   }
@@ -90,43 +118,7 @@ export function expandRecurringMaster(
   exceptionMap: Map<string, ExceptionRow>,
 ): EventInstance[] {
   const tz = ev.recurrenceTimeZone ?? ev.timeZone ?? 'UTC';
-  const ruleOnly = ev.recurrenceRule!;
-  // Parse UNTIL from the rule if present so we can defensively filter
-  // occurrences that are past the declared UNTIL (handles formatting oddities).
-  let untilUtc: Date | null = null;
-  const untilMatch = /UNTIL=(\d{8}T\d{6}Z?)/i.exec(ruleOnly);
-  if (untilMatch) {
-    const raw = untilMatch[1];
-    if (raw.endsWith('Z')) {
-      // UTC UNTIL like 20260312T095959Z -> 2026-03-12T09:59:59Z
-      const y = raw.slice(0, 4);
-      const m = raw.slice(4, 6);
-      const d = raw.slice(6, 8);
-      const hh = raw.slice(9, 11);
-      const mm = raw.slice(11, 13);
-      const ss = raw.slice(13, 15);
-      untilUtc = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}Z`);
-    } else {
-      // Floating UNTIL (no Z) treat as local in the event tz and convert to UTC
-      const y = raw.slice(0, 4);
-      const m = raw.slice(4, 6);
-      const d = raw.slice(6, 8);
-      const hh = raw.slice(9, 11);
-      const mm = raw.slice(11, 13);
-      const ss = raw.slice(13, 15);
-      const naive = new Date(
-        Number(y),
-        Number(m) - 1,
-        Number(d),
-        Number(hh),
-        Number(mm),
-        Number(ss),
-        0,
-      );
-      // convert naive local-in-tz to UTC instant
-      untilUtc = fromZonedTime(naive, tz);
-    }
-  }
+  const ruleOnly = withLocalUntil(ev.recurrenceRule!, tz, ev.allDay);
   const durationMs = ev.endAt.getTime() - ev.startAt.getTime();
   const out: EventInstance[] = [];
 
@@ -207,6 +199,7 @@ export function expandRecurringMaster(
         occNaive.map((naive) => ({ naive, utc: fromZonedTime(naive, tz) })),
         ev,
         exceptionMap,
+        ruleOnly,
         masterStartNaive,
         (utc) => localMidnightNaiveFromUtcInstant(utc, tz),
       );
@@ -272,6 +265,7 @@ export function expandRecurringMaster(
         occNaive.map((naive) => ({ naive, utc: fromZonedTime(naive, tz) })),
         ev,
         exceptionMap,
+        ruleOnly,
         masterStartNaive,
         (utc) => toLocalNaiveInTz(utc, tz),
       );
@@ -309,20 +303,6 @@ export function expandRecurringMaster(
   } catch {
     // Fallback: return master unexpanded so the UI doesn't lose the event
     out.push(masterToInstance(ev));
-  }
-
-  // expansion complete
-
-  // If rule had an UNTIL we might defensively filter any occurrences that lie
-  // after that instant (some rrule parsing edge-cases can produce an extra
-  // occurrence; this ensures consistency with the explicit UNTIL value).
-  if (untilUtc) {
-    return out.filter((inst) => {
-      const original = inst.originalStartAt
-        ? new Date(inst.originalStartAt)
-        : inst.startAt;
-      return original.getTime() <= untilUtc.getTime();
-    });
   }
 
   return out;

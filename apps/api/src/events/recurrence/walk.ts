@@ -33,7 +33,9 @@ const weekdayOf = (n: number) => (((n + 4) % 7) + 7) % 7;
 function parseUntil(value: string): Date {
   const m = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)Z?)?$/.exec(value);
   if (!m) throw new Error('Invalid UNTIL');
-  const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0));
+  // A date alone includes that whole day.
+  if (!m[4]) return new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59);
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
   return new Date(y, mo - 1, d, h, mi, s);
 }
 

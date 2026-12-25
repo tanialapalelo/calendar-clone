@@ -5,7 +5,8 @@ DROP INDEX "EventReminderDelivery_eventId_notificationId_key";
 ALTER TABLE "Calendar" ADD COLUMN     "feedToken" TEXT;
 
 -- AlterTable
-ALTER TABLE "Event" ADD COLUMN     "completedAt" TIMESTAMP(3),
+ALTER TABLE "Event" ADD COLUMN     "bookedBy" TEXT,
+ADD COLUMN     "completedAt" TIMESTAMP(3),
 ADD COLUMN     "deletedAt" TIMESTAMP(3),
 ADD COLUMN     "icalUid" TEXT,
 ADD COLUMN     "kind" TEXT NOT NULL DEFAULT 'event',
@@ -141,21 +142,37 @@ WHERE a."eventId" = b."eventId"
 UPDATE "EventAttendee" SET "email" = lower("email") WHERE "email" <> lower("email");
 UPDATE "Invitation" SET "email" = lower("email") WHERE "email" <> lower("email");
 
--- Guests added while editing an event were only written to its "guests" column.
--- Attendee rows are the one list now.
-INSERT INTO "EventAttendee" ("id", "eventId", "email", "updatedAt")
-SELECT DISTINCT ON (g."eventId", g."email") gen_random_uuid()::text, g."eventId", g."email", now()
-FROM (
-  SELECT e."id" AS "eventId",
-         lower(trim(CASE jsonb_typeof(item) WHEN 'string' THEN item #>> '{}' ELSE item ->> 'email' END)) AS "email",
-         lower(u."email") AS "ownerEmail"
-  FROM "Event" e
-  JOIN "Calendar" c ON c."id" = e."calendarId"
-  JOIN "User" u ON u."id" = c."ownerId"
-  CROSS JOIN LATERAL jsonb_array_elements(
-    CASE jsonb_typeof(e."guests") WHEN 'array' THEN e."guests" ELSE '[]'::jsonb END
-  ) AS item
-) g
+-- Editing the guests of an event only changed its "guests" column. Attendee
+-- rows are the one list now, so they are brought in line with it. Rows newer
+-- than the last edit (an invitation or an answer after it) are left alone.
+CREATE TEMPORARY TABLE "_saved_guests" ON COMMIT DROP AS
+SELECT e."id" AS "eventId",
+       lower(trim(CASE jsonb_typeof(item) WHEN 'string' THEN item #>> '{}' ELSE item ->> 'email' END)) AS "email",
+       CASE WHEN jsonb_typeof(item -> 'permissions') = 'array' THEN item -> 'permissions' END AS "permissions"
+FROM "Event" e
+CROSS JOIN LATERAL jsonb_array_elements(
+  CASE jsonb_typeof(e."guests") WHEN 'array' THEN e."guests" ELSE '[]'::jsonb END
+) AS item;
+
+DELETE FROM "Invitation" i
+USING "Event" e, "EventAttendee" a
+WHERE i."eventId" = e."id" AND a."eventId" = e."id" AND a."email" = i."email"
+  AND jsonb_typeof(e."guests") = 'array'
+  AND a."updatedAt" < e."updatedAt"
+  AND NOT EXISTS (SELECT 1 FROM "_saved_guests" g WHERE g."eventId" = e."id" AND g."email" = a."email");
+DELETE FROM "EventAttendee" a
+USING "Event" e
+WHERE a."eventId" = e."id"
+  AND jsonb_typeof(e."guests") = 'array'
+  AND a."updatedAt" < e."updatedAt"
+  AND NOT EXISTS (SELECT 1 FROM "_saved_guests" g WHERE g."eventId" = e."id" AND g."email" = a."email");
+
+INSERT INTO "EventAttendee" ("id", "eventId", "email", "permissions", "updatedAt")
+SELECT DISTINCT ON (g."eventId", g."email") gen_random_uuid()::text, g."eventId", g."email", g."permissions", now()
+FROM "_saved_guests" g
+JOIN "Event" e ON e."id" = g."eventId"
+JOIN "Calendar" c ON c."id" = e."calendarId"
+JOIN "User" u ON u."id" = c."ownerId"
 WHERE g."email" ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
-  AND g."email" <> g."ownerEmail"
+  AND g."email" <> lower(u."email")
 ON CONFLICT ("eventId", "email") DO NOTHING;

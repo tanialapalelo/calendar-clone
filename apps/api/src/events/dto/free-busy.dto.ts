@@ -4,6 +4,9 @@ import {
   IsArray,
   IsEmail,
   IsISO8601,
+  IsOptional,
+  IsString,
+  MaxLength,
 } from 'class-validator';
 import { MAX_GUESTS } from './guest-list';
 
@@ -19,4 +22,10 @@ export class FreeBusyDto {
 
   @IsISO8601()
   to!: string;
+
+  /** The event being planned: it is no reason to call its own time busy. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  excludeEventId?: string;
 }

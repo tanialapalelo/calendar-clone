@@ -51,6 +51,40 @@ describe('buildIcs', () => {
     expect(lines.filter((l) => l === 'END:VEVENT')).toHaveLength(1);
   });
 
+  it('leaves out changes to dates the series no longer has', () => {
+    const change = (day: string) => ({
+      originalStartAt: new Date(`2027-01-${day}T14:00:00Z`),
+      title: `Changed ${day}`,
+    });
+    const ics = buildIcs([
+      source({ recurrenceRule: 'FREQ=DAILY;UNTIL=20270107T045959Z' }, [
+        change('05'),
+        change('08'),
+      ]),
+    ]);
+    expect(ics).toContain('Changed 05');
+    expect(ics).not.toContain('Changed 08');
+  });
+
+  it('gives a changed all-day occurrence a whole day, however long it is', () => {
+    const ics = buildIcs([
+      source(
+        {
+          allDay: true,
+          startAt: new Date('2027-11-01T04:00:00Z'),
+          endAt: new Date('2027-11-02T04:00:00Z'),
+          startDate: new Date('2027-11-01'),
+          endDate: new Date('2027-11-02'),
+          recurrenceRule: 'FREQ=DAILY',
+        },
+        // The clocks go back: 25 hours.
+        [{ originalStartAt: new Date('2027-11-07T04:00:00Z'), title: 'x' }],
+      ),
+    ]);
+    expect(ics).toContain('DTSTART;VALUE=DATE:20271107');
+    expect(ics).toContain('DTEND;VALUE=DATE:20271108');
+  });
+
   it('names only the guest a copy is for', () => {
     const ics = buildIcs([source()], {
       method: 'CANCEL',

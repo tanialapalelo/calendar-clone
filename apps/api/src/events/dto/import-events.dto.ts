@@ -1,13 +1,12 @@
-import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsISO8601,
+  IsObject,
   IsOptional,
   IsString,
   MaxLength,
-  ValidateNested,
 } from 'class-validator';
 import { CreateEventDto } from './create-event.dto';
 
@@ -32,7 +31,7 @@ export class ImportEventsDto {
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(MAX_IMPORT_BATCH)
-  @ValidateNested({ each: true })
-  @Type(() => ImportEventDto)
-  events!: ImportEventDto[];
+  /** Checked one by one while importing, so one bad entry does not stop the rest. */
+  @IsObject({ each: true })
+  events!: object[];
 }

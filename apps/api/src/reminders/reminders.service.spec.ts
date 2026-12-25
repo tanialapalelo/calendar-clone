@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { RemindersService } from './reminders.service';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
 import { SchedulerLockService } from '../scheduler/scheduler-lock.service';
@@ -48,6 +49,7 @@ describe('RemindersService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         RemindersService,
+        { provide: GlobalLimiter, useValue: new GlobalLimiter() },
         { provide: PrismaService, useValue: prisma },
         { provide: MailerService, useValue: mailer },
         {

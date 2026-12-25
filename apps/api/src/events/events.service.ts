@@ -4,9 +4,12 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { addDays, addMilliseconds } from 'date-fns';
-import { toZonedTime } from 'date-fns-tz';
+import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 
@@ -20,13 +23,14 @@ import {
   canEditEvent,
   canInviteTo,
   EventView,
+  permissionsToPassOn,
   presentEvent,
   ShareRole,
   Viewer,
 } from './access';
 import { CreateEventDto } from './dto/create-event.dto';
 import type { GuestEntry } from './dto/guest-list';
-import type { ImportEventDto } from './dto/import-events.dto';
+import { ImportEventDto } from './dto/import-events.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import {
   EVENT_SELECT,
@@ -43,10 +47,13 @@ import {
   toLocalNaiveInTz,
 } from './recurrence/date-utils';
 import { applyExceptionToInstance } from './recurrence/exceptions';
-import { expandRecurringMaster, masterToInstance } from './recurrence/expand';
+import {
+  expandRecurringMaster,
+  isOccurrenceOf,
+  masterToInstance,
+} from './recurrence/expand';
 import { exceptionKey, parseInstanceId } from './recurrence/instance-id';
 import {
-  isRuleOccurrence,
   normalizeRuleOnly,
   ruleAfterSplit,
   shiftRuleDays,
@@ -55,6 +62,7 @@ import type { RecurrenceScope } from './recurrence/scope';
 import {
   allDayTiming,
   applyToSeries,
+  calendarDaysBetween,
   moveOccurrence,
   resolveTiming,
   sameTiming,
@@ -82,6 +90,24 @@ type MeetingInput = Pick<
 /** Events in the trash are deleted for good after this many days. */
 export const TRASH_DAYS = 30;
 const DAY_MS = 86_400_000;
+
+/** Events one account can have, the trash included. */
+const MAX_EVENTS = 10_000;
+const MAX_DEMO_EVENTS = 500;
+/** Roughly the most characters one list of events may take. */
+const MAX_LIST_SIZE = 20_000_000;
+/** What an occurrence takes without its description. */
+const BASE_SIZE = 1000;
+/** Occurrences looked at to find out when somebody is busy. */
+const MAX_BUSY = 100_000;
+
+type Db = Prisma.TransactionClient;
+type BusyOptions = {
+  db?: Db;
+  excludeEventId?: string;
+  /** Leave out invitations this person has not answered. */
+  answeredOnly?: boolean;
+};
 
 /**
  * JSON with object keys in sorted order. Postgres jsonb does not keep key
@@ -165,10 +191,12 @@ export class EventsService {
       select: { id: true, email: true, isDemo: true },
     });
     if (!user) throw new NotFoundException('User not found');
-    const shares = await this.prisma.calendarShare.findMany({
-      where: { email: user.email, acceptedAt: { not: null } },
-      select: { calendarId: true, role: true },
-    });
+    const shares = user.isDemo
+      ? []
+      : await this.prisma.calendarShare.findMany({
+          where: { email: user.email, acceptedAt: { not: null } },
+          select: { calendarId: true, role: true },
+        });
     return {
       ...user,
       roles: new Map(shares.map((s) => [s.calendarId, s.role as ShareRole])),
@@ -177,6 +205,8 @@ export class EventsService {
 
   /** Everything on this person's calendar: their own, shared, and invitations. */
   private visibleTo(viewer: Viewer): Prisma.EventWhereInput {
+    if (viewer.isDemo)
+      return { deletedAt: null, calendar: { ownerId: viewer.id } };
     return {
       deletedAt: null,
       OR: [
@@ -192,13 +222,23 @@ export class EventsService {
 
   // ── Read ────────────────────────────────────────────────────────────
 
-  /** Single events and occurrences that touch [from, to), before any access rule. */
+  /**
+   * Single events and occurrences that touch [from, to), before any access
+   * rule. `keep` is asked after every event whether there is room for more.
+   */
   private async occurrences(
     where: Prisma.EventWhereInput,
     from: Date,
     to: Date,
+    opts: {
+      db?: Db;
+      /** Events that come first when there is no room for all of them. */
+      first?: (ev: EventRow) => boolean;
+      keep?: (found: EventInstance[]) => boolean;
+    } = {},
   ): Promise<EventInstance[]> {
-    const events = await this.prisma.event.findMany({
+    const db = opts.db ?? this.prisma;
+    const events = await db.event.findMany({
       where: {
         AND: [
           where,
@@ -237,7 +277,7 @@ export class EventsService {
     );
     const lookbehind = new Date(from.getTime() - longestMs - DAY_MS);
     const exceptions: ExceptionRow[] = recurring.length
-      ? await this.prisma.eventRecurrenceException.findMany({
+      ? await db.eventRecurrenceException.findMany({
           where: {
             eventId: { in: recurring.map((ev) => ev.id) },
             // An occurrence can be moved across the window edge, so match on
@@ -262,13 +302,19 @@ export class EventsService {
       ]),
     );
 
-    return events
-      .flatMap((ev) =>
-        ev.recurrenceRule
-          ? expandRecurringMaster(ev, from, to, byKey)
-          : [masterToInstance(ev)],
-      )
-      .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+    const { first, keep } = opts;
+    const ordered = first
+      ? [...events.filter(first), ...events.filter((ev) => !first(ev))]
+      : events;
+    const out: EventInstance[] = [];
+    for (const ev of ordered) {
+      const found = ev.recurrenceRule
+        ? expandRecurringMaster(ev, from, to, byKey)
+        : [masterToInstance(ev)];
+      if (keep && !keep(found)) break;
+      for (const one of found) out.push(one);
+    }
+    return out.sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
   }
 
   async listForUser(
@@ -277,7 +323,18 @@ export class EventsService {
     to: Date,
   ): Promise<EventView[]> {
     const viewer = await this.viewer(userId);
-    const found = await this.occurrences(this.visibleTo(viewer), from, to);
+    // A few series with long descriptions make an answer of hundreds of
+    // megabytes. Past the limit the rest is left out, and it is other people's
+    // events that go first.
+    let size = 0;
+    const found = await this.occurrences(this.visibleTo(viewer), from, to, {
+      first: (ev) => ev.calendar.ownerId === viewer.id,
+      keep: (more) => {
+        for (const ev of more)
+          size += BASE_SIZE + (ev.description?.length ?? 0);
+        return size <= MAX_LIST_SIZE;
+      },
+    });
     return found
       .map((ev) => presentEvent(viewer, ev))
       .filter((ev): ev is EventView => ev !== null);
@@ -289,19 +346,38 @@ export class EventsService {
     from: Date,
     to: Date,
     guestEmail?: string,
+    { db, excludeEventId, answeredOnly }: BusyOptions = {},
   ): Promise<BusySlot[]> {
+    let count = 0;
     const found = await this.occurrences(
-      { AND: [where, { deletedAt: null, kind: 'event' }] },
+      {
+        AND: [
+          where,
+          { deletedAt: null, kind: 'event' },
+          ...(excludeEventId ? [{ id: { not: excludeEventId } }] : []),
+        ],
+      },
       from,
       to,
+      {
+        db,
+        keep: (more) => {
+          count += more.length;
+          // Leaving some out would call a taken time free.
+          if (count > MAX_BUSY)
+            throw new ServiceUnavailableException(
+              'This calendar has too many events to check',
+            );
+          return true;
+        },
+      },
     );
     const slots = found
       .filter((ev) => ev.busyStatus !== 'free')
-      .filter(
-        (ev) =>
-          !guestEmail ||
-          ev.attendees.find((a) => a.email === guestEmail)?.rsvp !== 'declined',
-      )
+      .filter((ev) => {
+        const rsvp = ev.attendees.find((a) => a.email === guestEmail)?.rsvp;
+        return rsvp !== 'declined' && !(answeredOnly && rsvp === 'needsAction');
+      })
       .map((ev) => ({ start: ev.startAt, end: ev.endAt }));
     // Merged, so back-to-back meetings do not reveal how many there are.
     const merged: BusySlot[] = [];
@@ -319,6 +395,7 @@ export class EventsService {
     user: { id: string; email: string },
     from: Date,
     to: Date,
+    opts?: BusyOptions,
   ): Promise<BusySlot[]> {
     return this.busyTimes(
       {
@@ -333,6 +410,7 @@ export class EventsService {
       from,
       to,
       user.email,
+      opts,
     );
   }
 
@@ -340,13 +418,21 @@ export class EventsService {
    * For "find a time". Only answers for people who shared a calendar with the
    * viewer; for everybody else, account or not, the answer is the same.
    */
-  async freeBusy(userId: string, emails: string[], from: Date, to: Date) {
+  async freeBusy(
+    userId: string,
+    emails: string[],
+    from: Date,
+    to: Date,
+    excludeEventId?: string,
+  ) {
     const viewer = await this.viewer(userId);
     const wanted = [...new Set(emails.map((e) => e.trim().toLowerCase()))];
     return Promise.all(
       wanted.map(async (email) => {
         if (email === viewer.email) {
-          const busy = await this.ownBusyTimes(viewer, from, to);
+          const busy = await this.ownBusyTimes(viewer, from, to, {
+            excludeEventId,
+          });
           return { email, known: true, busy };
         }
         const shared = await this.prisma.calendar.findMany({
@@ -362,6 +448,7 @@ export class EventsService {
           from,
           to,
           email,
+          { excludeEventId },
         );
         return { email, known: true, busy };
       }),
@@ -429,17 +516,7 @@ export class EventsService {
     inst: Occurrence,
   ): Promise<EventInstance | null> {
     if (!master.recurrenceRule) return null;
-    const tz = zoneOf(master);
-    const naive = (d: Date) =>
-      master.allDay
-        ? naiveFromDateColumn(dateOnlyFromInstantInTz(d, tz))
-        : toLocalNaiveInTz(d, tz);
-    const real = isRuleOccurrence(
-      master.recurrenceRule,
-      naive(master.startAt),
-      naive(inst.originalStartAt),
-    );
-    if (!real) return null;
+    if (!isOccurrenceOf(master, inst.originalStartAt)) return null;
     const ex = await this.prisma.eventRecurrenceException.findUnique({
       where: {
         eventId_originalStartAt: {
@@ -450,7 +527,7 @@ export class EventsService {
       select: EXCEPTION_SELECT,
     });
     const plain = plainOccurrence(master, inst);
-    return ex ? applyExceptionToInstance(plain, ex, tz) : plain;
+    return ex ? applyExceptionToInstance(plain, ex, zoneOf(master)) : plain;
   }
 
   async getForUser(userId: string, eventId: string): Promise<EventView> {
@@ -498,7 +575,11 @@ export class EventsService {
   private async writableCalendar(viewer: Viewer, calendarId: string) {
     const calendar = await this.prisma.calendar.findUnique({
       where: { id: calendarId },
-      select: { id: true, ownerId: true },
+      select: {
+        id: true,
+        ownerId: true,
+        owner: { select: { isDemo: true } },
+      },
     });
     const role = viewer.roles.get(calendarId);
     const allowed =
@@ -508,6 +589,17 @@ export class EventsService {
     if (!calendar || !allowed)
       throw new BadRequestException('Invalid calendarId');
     return calendar;
+  }
+
+  /** How many more events the owner of a calendar can have. */
+  private async roomFor(calendar: {
+    ownerId: string;
+    owner: { isDemo: boolean };
+  }): Promise<number> {
+    const used = await this.prisma.event.count({
+      where: { calendar: { ownerId: calendar.ownerId } },
+    });
+    return (calendar.owner.isDemo ? MAX_DEMO_EVENTS : MAX_EVENTS) - used;
   }
 
   private newEventData(
@@ -533,7 +625,9 @@ export class EventsService {
     return {
       calendarId,
       kind: dto.kind ?? 'event',
-      completedAt: isTask && dto.completed ? new Date() : null,
+      // A series is ticked off one occurrence at a time.
+      completedAt:
+        isTask && dto.completed && !recurrenceRule ? new Date() : null,
       title: dto.title,
       description: dto.description,
       location: dto.location,
@@ -557,6 +651,11 @@ export class EventsService {
     if (dto.kind === 'task' && calendar.ownerId !== viewer.id)
       throw new BadRequestException('Tasks can only be in your own calendars');
 
+    if ((await this.roomFor(calendar)) < 1)
+      throw new BadRequestException('This calendar is full');
+    // Reminders are emails to the owner, so only the owner sets them.
+    if (calendar.ownerId !== viewer.id) delete dto.notifications;
+
     const data = this.newEventData(calendarId, dto);
     const guests =
       dto.kind === 'task'
@@ -565,7 +664,7 @@ export class EventsService {
             (g) => calendar.ownerId !== viewer.id || g.email !== viewer.email,
           );
     const mail = dto.notifyGuests !== false;
-    if (mail) this.guests.reserve(viewer, guests.length);
+    this.guests.reserve(viewer, guests.length);
     const created = await this.prisma.event.create({
       data,
       select: { id: true },
@@ -580,18 +679,37 @@ export class EventsService {
    */
   async importForUser(
     userId: string,
-    events: ImportEventDto[],
+    entries: object[],
   ): Promise<{ created: number; skipped: number; failed: number }> {
     const viewer = await this.viewer(userId);
     const fallback = await this.calendars.ensureDefaultCalendar(userId);
     const tally = { created: 0, skipped: 0, failed: 0 };
-    const allowed = new Set<string>();
-    for (const dto of events) {
-      const calendarId = dto.calendarId ?? fallback.id;
-      if (!allowed.has(calendarId)) {
-        await this.writableCalendar(viewer, calendarId);
-        allowed.add(calendarId);
+    const targets = new Map<string, { mine: boolean; room: number }>();
+    for (const entry of entries) {
+      const dto = plainToInstance(ImportEventDto, entry);
+      const problems = await validate(dto, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      });
+      if (problems.length > 0) {
+        tally.failed += 1;
+        continue;
       }
+      const calendarId = dto.calendarId ?? fallback.id;
+      let target = targets.get(calendarId);
+      if (!target) {
+        const calendar = await this.writableCalendar(viewer, calendarId);
+        target = {
+          mine: calendar.ownerId === viewer.id,
+          room: await this.roomFor(calendar),
+        };
+        targets.set(calendarId, target);
+      }
+      if (target.room < 1 || (dto.kind === 'task' && !target.mine)) {
+        tally.failed += 1;
+        continue;
+      }
+      if (!target.mine) delete dto.notifications;
       if (dto.icalUid) {
         const known = await this.prisma.event.count({
           where: { calendarId, icalUid: dto.icalUid, deletedAt: null },
@@ -603,7 +721,16 @@ export class EventsService {
       }
       try {
         const data = this.newEventData(calendarId, { ...dto, guests: [] });
-        const exdates = data.recurrenceRule ? (dto.exdates ?? []) : [];
+        // An occurrence is known by when it starts: for all-day ones, by
+        // midnight in the zone of the series.
+        const tz = data.recurrenceTimeZone ?? 'UTC';
+        const exdates = (data.recurrenceRule ? (dto.exdates ?? []) : []).map(
+          (d) =>
+            (data.allDay
+              ? fromZonedTime(naiveFromDateColumn(new Date(d)), tz)
+              : new Date(d)
+            ).toISOString(),
+        );
         await this.prisma.event.create({
           data: {
             ...data,
@@ -617,6 +744,7 @@ export class EventsService {
           },
         });
         tally.created += 1;
+        target.room -= 1;
       } catch (err: unknown) {
         if (!(err instanceof BadRequestException)) throw err;
         tally.failed += 1;
@@ -695,6 +823,11 @@ export class EventsService {
       dto.calendarId && dto.calendarId !== row.calendarId
         ? await this.writableCalendar(viewer, dto.calendarId)
         : null;
+    // Otherwise the owner would lose the event without a trace.
+    if (moveTo && access !== 'owner' && moveTo.ownerId !== row.calendar.ownerId)
+      throw new ForbiddenException(
+        'Only the owner can move this to another person’s calendar',
+      );
     if (moveTo && row.kind === 'task' && moveTo.ownerId !== viewer.id)
       throw new BadRequestException('Tasks can only be in your own calendars');
     if (moveTo && scope === 'following')
@@ -703,7 +836,7 @@ export class EventsService {
       throw new BadRequestException('Complete one occurrence at a time');
 
     const mail = dto.notifyGuests !== false;
-    if (dto.guests && mail) {
+    if (dto.guests) {
       this.guests.reserve(
         viewer,
         this.guests.newcomers(row, dto.guests).length,
@@ -721,7 +854,7 @@ export class EventsService {
       : await this.updateAll(row, inst, occurrence, dto, moveTo?.id);
 
     const added = dto.guests
-      ? await this.syncGuests(targetId, access, dto.guests, mail)
+      ? await this.syncGuests(viewer, targetId, access, dto.guests, mail)
       : [];
     if (mail && this.concernsGuests(dto)) {
       await this.guests.notifyUpdated(viewer, targetId, added);
@@ -737,6 +870,7 @@ export class EventsService {
   }
 
   private async syncGuests(
+    viewer: Viewer,
     eventId: string,
     access: Access,
     guests: GuestEntry[],
@@ -744,8 +878,24 @@ export class EventsService {
   ): Promise<string[]> {
     const row = await this.findRow(eventId);
     if (!row) return [];
+    if (access !== 'guest') return this.guests.sync(row, guests, { mail });
     // A guest who may change the event may add people, never uninvite them.
-    return this.guests.sync(row, guests, { mail, onlyAdd: access === 'guest' });
+    return this.guests.sync(row, this.broughtBy(viewer, row, guests), {
+      mail,
+      onlyAdd: true,
+    });
+  }
+
+  /** People a guest brings along: new ones only, without handing out rights. */
+  private broughtBy(
+    viewer: Viewer,
+    row: EventRow,
+    guests: GuestEntry[],
+  ): GuestEntry[] {
+    const permissions = permissionsToPassOn(viewer, row);
+    return this.guests
+      .newcomers(row, guests)
+      .map(({ email }) => ({ email, permissions }));
   }
 
   /** True when the edit changes something a guest was told. */
@@ -988,6 +1138,42 @@ export class EventsService {
     };
   }
 
+  /**
+   * What was just typed for "all events" also holds for the occurrence it was
+   * typed in, so the values that one had of its own go.
+   */
+  private async clearOwnValues(
+    tx: Prisma.TransactionClient,
+    eventId: string,
+    originalStartAt: Date,
+    dto: UpdateEventDto,
+  ): Promise<void> {
+    const fields = [
+      'title',
+      'description',
+      'location',
+      'color',
+      'visibility',
+      'busyStatus',
+      'timeZone',
+    ] as const;
+    const data: Prisma.EventRecurrenceExceptionUpdateManyMutationInput =
+      Object.fromEntries(
+        fields.filter((f) => dto[f] !== undefined).map((f) => [f, null]),
+      );
+    if (dto.notifications !== undefined) data.notifications = Prisma.DbNull;
+    if (dto.meetingUrl !== undefined || dto.addMeeting) {
+      data.meetingUrl = null;
+      data.meetingProvider = null;
+      data.meetingData = Prisma.DbNull;
+    }
+    if (Object.keys(data).length === 0) return;
+    await tx.eventRecurrenceException.updateMany({
+      where: { eventId, originalStartAt },
+      data,
+    });
+  }
+
   /** Works out timing and rule for a series edited from one of its occurrences. */
   private seriesChange(
     anchor: Timing,
@@ -1030,7 +1216,20 @@ export class EventsService {
     // the form sends those instants, so an unchanged time means no change.
     const { timing, days } = retimed
       ? applyToSeries(anchor, before, after, oldTz, tz)
-      : { timing: anchor, days: 0 };
+      : anchor.allDay && tz !== oldTz
+        ? {
+            timing: allDayTiming(anchor.startDate!, anchor.endDate!, tz),
+            days: 0,
+          }
+        : {
+            timing: anchor,
+            days: calendarDaysBetween(
+              anchor.startAt,
+              oldTz,
+              anchor.startAt,
+              tz,
+            ),
+          };
     const unchangedRule =
       sentRule === undefined || sentRule === row.recurrenceRule;
     const rule = unchangedRule
@@ -1047,7 +1246,9 @@ export class EventsService {
       days,
       retimed,
       map: (d: Date) =>
-        retimed ? moveOccurrence(d, days, timing, oldTz, tz) : d,
+        retimed || tz !== oldTz
+          ? moveOccurrence(d, days, timing, oldTz, tz)
+          : d,
     };
   }
 
@@ -1065,7 +1266,28 @@ export class EventsService {
       dto,
       row.recurrenceRule,
     );
+    // A series has no "done" of its own, only its occurrences have. What was
+    // ticked off stays so when a task starts or stops repeating.
+    const done =
+      dto.completed === undefined
+        ? row.recurrenceRule
+          ? (current?.completedAt ?? null)
+          : row.completedAt
+        : dto.completed
+          ? new Date()
+          : null;
+    const completion = { completedAt: change.rule ? null : done };
     await this.prisma.$transaction(async (tx) => {
+      if (row.kind === 'task' && done && change.rule && !row.recurrenceRule) {
+        const originalStartAt = change.timing.startAt;
+        await tx.eventRecurrenceException.upsert({
+          where: {
+            eventId_originalStartAt: { eventId: row.id, originalStartAt },
+          },
+          create: { eventId: row.id, originalStartAt, completedAt: done },
+          update: { completedAt: done },
+        });
+      }
       if (row.recurrenceRule && change.rule === null) {
         await tx.eventRecurrenceException.deleteMany({
           where: { eventId: row.id },
@@ -1078,6 +1300,13 @@ export class EventsService {
           retimed: change.retimed,
           map: change.map,
         });
+        if (inst)
+          await this.clearOwnValues(
+            tx,
+            row.id,
+            change.map(inst.originalStartAt),
+            dto,
+          );
       }
       await tx.event.update({
         where: { id: row.id },
@@ -1085,9 +1314,7 @@ export class EventsService {
           ...this.plainFields(dto),
           ...this.meetingChange(dto, row.meetingUrl),
           ...(moveTo ? { calendarId: moveTo } : {}),
-          ...(dto.completed !== undefined && row.kind === 'task'
-            ? { completedAt: dto.completed ? new Date() : null }
-            : {}),
+          ...(row.kind === 'task' ? completion : {}),
           ...(dto.timeZone !== undefined ? { timeZone: dto.timeZone } : {}),
           ...(dto.timeZone !== undefined || dto.recurrenceTimeZone !== undefined
             ? { recurrenceTimeZone: change.tz }
@@ -1119,11 +1346,13 @@ export class EventsService {
       local.getMonth(),
       local.getDate(),
     );
-    // COUNT goes first: a rule cannot have both COUNT and UNTIL.
+    // COUNT goes first: a rule cannot have both COUNT and UNTIL. The end is the
+    // end of the day before, so moving what is left to an earlier time of day
+    // does not bring this date back.
     const base = withoutCount(row.recurrenceRule!);
     return row.allDay
       ? withUntilFloating(base, addMilliseconds(midnight, -1))
-      : withUntil(base, addMilliseconds(split, -1));
+      : withUntil(base, addMilliseconds(fromZonedTime(midnight, tz), -1));
   }
 
   private async updateFollowing(
@@ -1193,6 +1422,24 @@ export class EventsService {
           retimed: change.retimed,
           map: change.map,
         });
+        await this.clearOwnValues(
+          tx,
+          created.id,
+          change.map(inst.originalStartAt),
+          dto,
+        );
+      }
+      // Reminders that went out for these dates already do not go out again.
+      if (!change.retimed) {
+        const unchanged = this.unchangedReminders(row, dto);
+        await tx.eventReminderDelivery.updateMany({
+          where: {
+            eventId: row.id,
+            occurrenceAt: { gte: inst.originalStartAt },
+            ...(unchanged ? { notificationId: { in: unchanged } } : {}),
+          },
+          data: { eventId: created.id },
+        });
       }
       return created.id;
     });
@@ -1215,19 +1462,28 @@ export class EventsService {
       });
       return;
     }
-    if (dto.notifications === undefined) return;
+    const unchanged = this.unchangedReminders(before, dto);
+    if (!unchanged) return;
+    await this.prisma.eventReminderDelivery.deleteMany({
+      where: { eventId: before.id, notificationId: { notIn: unchanged } },
+    });
+  }
+
+  /** Ids of the reminders an edit leaves as they were; null when it is all of them. */
+  private unchangedReminders(
+    before: EventRow,
+    dto: UpdateEventDto,
+  ): string[] | null {
+    if (dto.notifications === undefined) return null;
     const previous = new Map(
       (Array.isArray(before.notifications)
         ? (before.notifications as { id?: unknown }[])
         : []
       ).map((n) => [n?.id, stableJson(n)]),
     );
-    const unchanged = dto.notifications
+    return dto.notifications
       .filter((n) => previous.get(n.id) === stableJson(n))
       .map((n) => n.id);
-    await this.prisma.eventReminderDelivery.deleteMany({
-      where: { eventId: before.id, notificationId: { notIn: unchanged } },
-    });
   }
 
   // ── Guests ──────────────────────────────────────────────────────────
@@ -1245,10 +1501,9 @@ export class EventsService {
     const access = accessTo(viewer, row);
     if (!canInviteTo(viewer, row, access) || row.kind === 'task')
       throw new ForbiddenException('Forbidden');
-    // Guests can bring people along, but not hand out rights.
     const people = canEditCalendar(access)
       ? requested
-      : uniqueGuests(requested).map((g) => g.email);
+      : this.broughtBy(viewer, row, requested);
     return this.guests.invite(viewer, row, people);
   }
 

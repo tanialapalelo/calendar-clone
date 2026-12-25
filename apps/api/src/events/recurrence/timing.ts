@@ -101,11 +101,16 @@ export function sameTiming(a: Timing, b: Timing): boolean {
   );
 }
 
-/** Calendar days from `a` to `b`, both read in `tz`. Daylight saving does not matter. */
-export function calendarDaysBetween(a: Date, b: Date, tz: string): number {
+/** Calendar days from `a` to `b`, each read in its own zone. Daylight saving does not matter. */
+export function calendarDaysBetween(
+  a: Date,
+  aTz: string,
+  b: Date,
+  bTz: string,
+): number {
   return Math.round(
-    (dateOnlyFromInstantInTz(b, tz).getTime() -
-      dateOnlyFromInstantInTz(a, tz).getTime()) /
+    (dateOnlyFromInstantInTz(b, bTz).getTime() -
+      dateOnlyFromInstantInTz(a, aTz).getTime()) /
       DAY_MS,
   );
 }
@@ -146,7 +151,7 @@ export function applyToSeries(
   oldTz: string,
   tz: string,
 ): { timing: Timing; days: number } {
-  const days = calendarDaysBetween(before.startAt, after.startAt, tz);
+  const days = calendarDaysBetween(before.startAt, oldTz, after.startAt, tz);
   const startAt = moveOccurrence(anchor.startAt, days, after, oldTz, tz);
   if (after.allDay) {
     const startDate = dateOnlyFromInstantInTz(startAt, tz);

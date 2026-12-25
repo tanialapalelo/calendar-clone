@@ -1,5 +1,4 @@
 import { addMilliseconds } from 'date-fns';
-import { stripUntil } from '../rrule-until';
 import { walkRule } from './walk';
 
 /** Normalize a user-provided RRULE into the bare rule body (no DTSTART, no leading RRULE:). */
@@ -68,12 +67,11 @@ export function ruleAfterSplit(
   masterStartNaive: Date,
   splitNaive: Date,
 ): string {
-  const rule = stripUntil(ruleOnly);
-  const count = /(^|;)COUNT=(\d+)/i.exec(rule);
-  if (!count) return rule;
-  const used = occurrencesBefore(rule, masterStartNaive, splitNaive);
+  const count = /(^|;)COUNT=(\d+)/i.exec(ruleOnly);
+  if (!count) return ruleOnly;
+  const used = occurrencesBefore(ruleOnly, masterStartNaive, splitNaive);
   const left = Math.max(1, Number(count[2]) - used);
-  return rule.replace(/(^|;)COUNT=\d+/i, `$1COUNT=${left}`);
+  return ruleOnly.replace(/(^|;)COUNT=\d+/i, `$1COUNT=${left}`);
 }
 
 const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -112,8 +110,16 @@ export function shiftRuleDays(
             return `BYDAY=${values.map(weekday).join(',')}`;
           const nth = /^(-?\d+)(SU|MO|TU|WE|TH|FR|SA)$/.exec(values[0]);
           if (values.length !== 1 || !nth) return part;
-          const position =
-            nth[1] === '-1' ? -1 : Math.ceil(newStart.getDate() / 7);
+          // "Last" stays last while it is true. Not every month has a fifth
+          // one, so the fifth is the last too.
+          const inMonth = new Date(
+            newStart.getFullYear(),
+            newStart.getMonth() + 1,
+            0,
+          ).getDate();
+          const n = Math.ceil(newStart.getDate() / 7);
+          const isLast = newStart.getDate() > inMonth - 7;
+          const position = n === 5 || (nth[1] === '-1' && isLast) ? -1 : n;
           return `BYDAY=${position}${DAYS[newStart.getDay()]}`;
         }
         case 'BYMONTHDAY':

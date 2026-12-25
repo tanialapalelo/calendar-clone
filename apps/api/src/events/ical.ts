@@ -1,3 +1,4 @@
+import { addDays } from 'date-fns';
 import { htmlToText } from '../common/security/html-to-text';
 import type { EventRow, ExceptionRow } from './event-select';
 import { icsParam, icsText } from './ics-text';
@@ -5,6 +6,7 @@ import {
   dateOnlyFromInstantInTz,
   toLocalNaiveInTz,
 } from './recurrence/date-utils';
+import { isOccurrenceOf } from './recurrence/expand';
 
 /** Writes RFC 5545 calendars: invitations, updates, cancellations and feeds. */
 
@@ -238,20 +240,27 @@ function eventLines(
   ];
 
   const durationMs = ev.endAt.getTime() - ev.startAt.getTime();
+  const days = Math.max(1, Math.round(durationMs / 86_400_000));
   const overrides = !recurring
     ? []
     : exceptions
         .filter((x) => !x.cancelled)
+        // Changes to dates the series no longer has are kept, but not shown.
+        .filter((x) => isOccurrenceOf(ev, x.originalStartAt))
         .flatMap((x) => {
           const allDay = x.allDay ?? ev.allDay;
           const startAt = x.startAt ?? x.originalStartAt;
           const endAt = x.endAt ?? new Date(startAt.getTime() + durationMs);
+          // Whole days, because a day can be 23 or 25 hours long.
+          const startDate = x.startDate ?? dateOnlyFromInstantInTz(startAt, tz);
+          const endDate =
+            x.endDate ?? (x.endAt ? null : addDays(startDate, days));
           return [
             'BEGIN:VEVENT',
             ...head,
             moment('RECURRENCE-ID', x.originalStartAt, ev.allDay),
-            moment('DTSTART', startAt, allDay, x.startDate),
-            moment('DTEND', endAt, allDay, x.endDate),
+            moment('DTSTART', startAt, allDay, startDate),
+            moment('DTEND', endAt, allDay, endDate),
             ...common({
               title: x.title ?? ev.title,
               description: x.description ?? ev.description,

@@ -31,6 +31,7 @@ export const EVENT_SELECT = {
   icalUid: true,
   sequence: true,
   scheduleId: true,
+  bookedBy: true,
   attendees: {
     select: {
       email: true,

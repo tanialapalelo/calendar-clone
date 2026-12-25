@@ -198,6 +198,12 @@ export class CalendarsService {
   }
 
   async acceptOffer(email: string, calendarId: string) {
+    // The other half of "demo accounts cannot share": they cannot join either.
+    const demo = await this.prisma.user.count({
+      where: { email, isDemo: true },
+    });
+    if (demo > 0)
+      throw new ForbiddenException('Sharing is disabled in the demo');
     const { count } = await this.prisma.calendarShare.updateMany({
       where: { calendarId, email },
       data: { acceptedAt: new Date() },

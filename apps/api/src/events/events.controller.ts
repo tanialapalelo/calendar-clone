@@ -201,6 +201,7 @@ export class FreeBusyController {
       dto.emails,
       window.from,
       window.to,
+      dto.excludeEventId,
     );
   }
 }
