@@ -11,7 +11,7 @@ import {
   DAY_VIEW_PX_PER_HOUR,
   DAY_VIEW_PX_PER_MIN,
 } from '@/constants';
-import { eventsForDay } from '@/lib/events/day';
+import { eventsForDay, isPast } from '@/lib/events/day';
 import { buildWeekBarLayout } from '@/lib/events/month-week-segments';
 import { atMinutes, moveByDays, moveTo } from '@/lib/events/move';
 import { layoutOverlappingEvents } from '@/lib/events/overlap-layout';
@@ -217,7 +217,7 @@ export function TimeGrid({
     `${formatTime(parseISO(ev.start), timeFormat, true)} – ${formatTime(parseISO(ev.end), timeFormat, true)}`;
 
   const block = (ev: CalendarEvent, height: number) => {
-    const look = eventBlock(ev);
+    const look = eventBlock(ev, dimPastEvents && isPast(ev, now));
     const Icon = ev.isTask ? (ev.completedAt ? CheckCircle2Icon : CircleIcon) : null;
     const oneLine = height < 36;
     return (
@@ -249,7 +249,7 @@ export function TimeGrid({
       >
         <div className="sticky top-0 z-20 border-b border-[var(--gcal-border)] bg-[var(--bg-surface)]">
           <div className="grid" style={{ gridTemplateColumns: gridTemplate }}>
-            <div className="flex items-end justify-end gap-1 pr-2 pb-1 text-[11px] text-[var(--gcal-text-muted)]">
+            <div className="flex items-end justify-end gap-1 pr-1 pb-1 text-[10px] whitespace-nowrap text-[var(--gcal-text-muted)] sm:pr-2 sm:text-[11px]">
               {showWeekNumbers && !isMobile && days.length > 1 ? (
                 <span title="Week number">
                   W{getWeek(days[0]!, { weekStartsOn: weekStart, firstWeekContainsDate: 4 })}
@@ -300,7 +300,7 @@ export function TimeGrid({
               className="grid"
               style={{ gridTemplateColumns: gridTemplate }}
             >
-              <div className="pt-1 pr-2 text-right text-[11px] text-[var(--gcal-text-muted)]">
+              <div className="pt-1 pr-1 text-right text-[10px] whitespace-nowrap text-[var(--gcal-text-muted)] sm:pr-2 sm:text-[11px]">
                 all-day
               </div>
               <div className="relative pb-1" style={{ gridColumn: `2 / span ${days.length}` }}>
@@ -328,7 +328,7 @@ export function TimeGrid({
                   {segments
                     .filter((s) => s.lane < rows)
                     .map((s) => {
-                      const look = eventBlock(s.event);
+                      const look = eventBlock(s.event, dimPastEvents && isPast(s.event, now));
                       return (
                         <button
                           key={s.event.id}
@@ -384,7 +384,7 @@ export function TimeGrid({
             return (
               <div
                 key={h}
-                className="pointer-events-none absolute flex -translate-y-1/2 gap-1 pr-2 text-[11px] text-[var(--gcal-text-muted)]"
+                className="pointer-events-none absolute flex -translate-y-1/2 gap-1 pr-1 text-[10px] whitespace-nowrap text-[var(--gcal-text-muted)] sm:pr-2 sm:text-[11px]"
                 style={{ top: h * DAY_VIEW_PX_PER_HOUR, left: 0, width: gutterPx }}
               >
                 {second && (
@@ -422,13 +422,12 @@ export function TimeGrid({
                   const ev = p.event;
                   const height = Math.max(18, (p.endMin - p.startMin) * DAY_VIEW_PX_PER_MIN - 2);
                   const width = 100 / p.colCount;
-                  const past = dimPastEvents && parseISO(ev.end) < now;
                   return (
                     <button
                       key={ev.id}
                       type="button"
                       title={`${ev.title}, ${timeText(ev)}`}
-                      className={`absolute ${moving?.id === ev.id ? 'opacity-40' : past ? 'opacity-70' : ''} hover:z-10 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1a73e8]`}
+                      className={`absolute ${moving?.id === ev.id ? 'opacity-40' : ''} hover:z-10 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1a73e8]`}
                       style={{
                         top: p.startMin * DAY_VIEW_PX_PER_MIN + 1,
                         height,

@@ -5,6 +5,7 @@ import { CheckCircle2Icon, CircleIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { eventBlock, resolveRsvpVisuals } from '@/components/calendar/events/rsvpVisuals';
+import { isPast } from '@/lib/events/day';
 import { layoutMonthWeek } from '@/lib/events/month-lanes';
 import { moveByDays } from '@/lib/events/move';
 import { dayKey, useDayDrag } from '@/lib/hooks/useDayDrag';
@@ -134,10 +135,10 @@ export function MonthView({
                 >
                   {visible.map((i) => {
                     const ev = i.event;
-                    const look = eventBlock(ev);
                     const start = parseISO(ev.start);
                     const Icon = ev.completedAt ? CheckCircle2Icon : CircleIcon;
-                    const past = dimPastEvents && parseISO(ev.end) < now;
+                    const past = dimPastEvents && isPast(ev, now);
+                    const look = eventBlock(ev, past);
                     return (
                       <button
                         key={`${ev.id}-${i.startCol}`}
@@ -151,7 +152,11 @@ export function MonthView({
                         }}
                         className={[
                           'pointer-events-auto mx-0.5 mb-0.5 flex min-w-0 items-center gap-1 overflow-hidden px-1.5 text-left text-xs sm:mx-1',
-                          drag.dragging?.id === ev.id ? 'opacity-40' : past ? 'opacity-70' : '',
+                          drag.dragging?.id === ev.id
+                            ? 'opacity-40'
+                            : past && !i.bar
+                              ? 'opacity-70'
+                              : '',
                           i.bar
                             ? `${look.textClass} font-medium ${i.continuesFromPrevWeek ? '' : 'rounded-l-md'} ${i.continuesToNextWeek ? '' : 'rounded-r-md'}`
                             : 'rounded-md text-[var(--gcal-text)] hover:bg-[var(--gcal-bg-hover)]',
@@ -175,7 +180,7 @@ export function MonthView({
                               aria-hidden="true"
                               className="h-2 w-2 shrink-0 rounded-full"
                               style={
-                                resolveRsvpVisuals(ev).isDeclined
+                                resolveRsvpVisuals(ev).isOutline
                                   ? { border: `1px solid ${ev.color}` }
                                   : { background: ev.color }
                               }

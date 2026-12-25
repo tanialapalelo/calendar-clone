@@ -4,7 +4,7 @@ import { addDays, addMonths, format, isSameDay, parseISO, startOfDay } from 'dat
 import { CheckCircle2Icon, CircleIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { resolveRsvpVisuals } from '@/components/calendar/events/rsvpVisuals';
-import { compareEventsInDayBucket, eventsForDay } from '@/lib/events/day';
+import { agendaForDay, isPast } from '@/lib/events/day';
 import { dayKey } from '@/lib/hooks/useDayDrag';
 import { useNow } from '@/lib/hooks/useNow';
 import { formatTime, useSettings } from '@/lib/settings/useSettings';
@@ -26,7 +26,7 @@ export function ScheduleView({
     const out: { day: Date; events: CalendarEvent[] }[] = [];
     const end = addMonths(first, 1);
     for (let day = new Date(first); day < end; day = addDays(day, 1)) {
-      const list = eventsForDay(events, day).sort(compareEventsInDayBucket);
+      const list = agendaForDay(events, day);
       if (list.length > 0) out.push({ day, events: list });
     }
     return out;
@@ -75,7 +75,7 @@ export function ScheduleView({
                 type="button"
                 onClick={() => onSelectDate?.(day)}
                 aria-label={format(day, 'EEEE, MMMM d')}
-                className="flex h-9 w-24 shrink-0 items-center gap-2 text-left sm:w-32"
+                className="flex h-9 w-22 shrink-0 items-center gap-1.5 text-left sm:w-32"
               >
                 <span
                   className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg ${isToday ? 'bg-[#1a73e8] text-white' : 'text-[var(--gcal-text)] hover:bg-[var(--gcal-bg-hover)]'}`}
@@ -83,7 +83,7 @@ export function ScheduleView({
                   {format(day, 'd')}
                 </span>
                 <span
-                  className={`text-xs ${isToday ? 'font-medium text-[var(--gcal-blue)]' : 'text-[var(--gcal-text-muted)]'}`}
+                  className={`text-xs whitespace-nowrap ${isToday ? 'font-medium text-[var(--gcal-blue)]' : 'text-[var(--gcal-text-muted)]'}`}
                 >
                   {format(day, 'MMM, EEE')}
                 </span>
@@ -92,7 +92,7 @@ export function ScheduleView({
                 {list.map((ev) => {
                   const rv = resolveRsvpVisuals(ev);
                   const Icon = ev.completedAt ? CheckCircle2Icon : CircleIcon;
-                  const past = dimPastEvents && !ev.allDay && parseISO(ev.end) < now;
+                  const past = dimPastEvents && isPast(ev, now);
                   return (
                     <li key={ev.id}>
                       <button
@@ -112,7 +112,7 @@ export function ScheduleView({
                             aria-hidden="true"
                             className="h-3 w-3 shrink-0 rounded-full"
                             style={
-                              rv.isDeclined
+                              rv.isOutline
                                 ? { border: `2px solid ${ev.color}` }
                                 : { background: ev.color }
                             }

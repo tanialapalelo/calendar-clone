@@ -49,7 +49,7 @@ export function CalendarHeader(props: {
   const titleRef = useRef<HTMLButtonElement>(null);
 
   return (
-    <header className="relative flex flex-wrap items-center gap-x-0.5 px-1.5 py-1.5 text-[var(--gcal-text)] sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-2.5">
+    <header className="relative flex flex-wrap items-center gap-x-0.5 gap-y-1 px-1.5 py-1.5 text-[var(--gcal-text)] sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-2.5">
       <button
         type="button"
         className={`no-print ${iconButton}`}
@@ -66,14 +66,16 @@ export function CalendarHeader(props: {
       </div>
       <span className="mr-4 hidden text-xl lg:inline">Calendar</span>
 
+      {/* On a phone there are two rows: the title with the menus, then the controls. */}
+      <span aria-hidden="true" className="order-2 basis-full sm:hidden" />
       <button
         type="button"
-        className="no-print h-9 shrink-0 rounded-full border border-[var(--gcal-border)] px-3 text-sm font-medium hover:bg-[var(--gcal-bg-hover)] sm:px-4"
+        className="no-print order-2 h-9 shrink-0 rounded-full border border-[var(--gcal-border)] px-3 text-sm font-medium hover:bg-[var(--gcal-bg-hover)] sm:order-none sm:px-4"
         onClick={props.onToday}
       >
         Today
       </button>
-      <div className="no-print flex shrink-0 items-center">
+      <div className="no-print order-2 flex shrink-0 items-center sm:order-none">
         <button type="button" className={iconButton} onClick={props.onPrev} aria-label="Previous">
           <ChevronLeftIcon size={20} aria-hidden="true" />
         </button>
@@ -82,8 +84,7 @@ export function CalendarHeader(props: {
         </button>
       </div>
 
-      {/* On a phone the title gets a row of its own. */}
-      <div className="order-last min-w-0 basis-full sm:order-none sm:flex-1 sm:basis-auto">
+      <div className="order-1 min-w-0 flex-1 sm:order-none">
         {sidebarOpen ? (
           <h1 className="truncate px-2 py-1 text-lg sm:text-xl">{title}</h1>
         ) : (
@@ -101,15 +102,23 @@ export function CalendarHeader(props: {
         )}
       </div>
 
-      <div className="no-print ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0 sm:gap-2">
-        {onPickSearchResult && <SearchBar onPick={onPickSearchResult} />}
-        <ViewSwitcher view={view} onChange={props.onChangeView} />
-        <SettingsMenu
-          onExportCalendar={props.onExportCalendar}
-          onImportCalendar={props.onImportCalendar}
-          onShowShortcuts={props.onShowShortcuts}
-        />
-        <UserMenu />
+      <div className="no-print contents shrink-0 items-center gap-2 sm:flex">
+        {onPickSearchResult && (
+          <div className="order-1 sm:order-none">
+            <SearchBar onPick={onPickSearchResult} />
+          </div>
+        )}
+        <div className="order-2 ml-auto sm:order-none sm:ml-0">
+          <ViewSwitcher view={view} onChange={props.onChangeView} />
+        </div>
+        <div className="order-1 flex items-center gap-1 sm:order-none sm:gap-2">
+          <SettingsMenu
+            onExportCalendar={props.onExportCalendar}
+            onImportCalendar={props.onImportCalendar}
+            onShowShortcuts={props.onShowShortcuts}
+          />
+          <UserMenu />
+        </div>
       </div>
 
       {!sidebarOpen && (

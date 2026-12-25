@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from 'react';
 import { createStore, readLocal, writeLocal } from '@/lib/store';
 import { ApiError, apiFetch } from '@/lib/api/client';
+import { announceChange } from '@/lib/events/changed';
 import { reconcileVisibility } from './visibility';
 
 export type ApiCalendar = {
@@ -98,6 +99,7 @@ function setVisible(change: (visible: Set<string>) => Set<string>) {
 
 const path = (id: string) => `/v1/calendars/${encodeURIComponent(id)}`;
 
+/** Calendars that come or go take their events along: `announceChange` reloads those. */
 const actions = {
   refresh,
   toggleCalendar(id: string) {
@@ -124,15 +126,18 @@ const actions = {
   async deleteCalendar(id: string) {
     await apiFetch<void>(path(id), { method: 'DELETE' });
     await refresh();
+    announceChange();
   },
   async acceptOffer(id: string) {
     await apiFetch<void>(`/v1/calendars/offers/${encodeURIComponent(id)}`, { method: 'POST' });
     await Promise.all([refresh(), refreshOffers()]);
+    announceChange();
   },
   /** Declines an offer, or takes a shared calendar off the list. */
   async leaveCalendar(id: string) {
     await apiFetch<void>(`/v1/calendars/offers/${encodeURIComponent(id)}`, { method: 'DELETE' });
     await Promise.all([refresh(), refreshOffers()]);
+    announceChange();
   },
 };
 

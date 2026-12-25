@@ -187,6 +187,12 @@ export function Sidebar(props: {
           />
           <span className="truncate" title={cal.owner?.email ?? cal.name}>
             {cal.name}
+            {cal.owner && (
+              <span className="text-[var(--gcal-text-muted)]">
+                {' '}
+                {cal.owner.name ?? cal.owner.email}
+              </span>
+            )}
           </span>
         </label>
         <CalendarMenu calendar={cal} onAction={(a) => act(cal, a)} />

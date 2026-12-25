@@ -54,7 +54,7 @@ export const DAY_VIEW_PX_PER_HOUR = 48;
 export const DAY_VIEW_GUTTER_PX = 56;
 export const DAY_VIEW_COLUMN_GAP_PX = 6;
 export const DAY_VIEW_PX_PER_MIN = DAY_VIEW_PX_PER_HOUR / 60;
-export const DAY_VIEW_GUTTER_PX_MOBILE = 40;
+export const DAY_VIEW_GUTTER_PX_MOBILE = 46;
 
 export const PALETTE_NAMES: Record<string, string> = {
   '#D50000': 'Tomato',

@@ -236,7 +236,16 @@ export function EventPopover(props: Props) {
             </Row>
           )}
           {event.visibility === 'private' && <Row Icon={LockIcon}>Private</Row>}
-          {calendar && <Row Icon={CalendarIcon}>{calendar.name}</Row>}
+          {calendar && (
+            <Row Icon={CalendarIcon}>
+              {calendar.name}
+              {calendar.owner && (
+                <div className="text-xs text-[var(--gcal-text-muted)]">
+                  {calendar.owner.name ?? calendar.owner.email}
+                </div>
+              )}
+            </Row>
+          )}
           {onInvite && !canEdit && event.canInvite && (
             <button type="button" className={quietButton} onClick={() => onInvite(event)}>
               Invite others
