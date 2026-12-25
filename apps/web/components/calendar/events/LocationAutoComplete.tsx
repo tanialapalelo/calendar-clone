@@ -242,6 +242,8 @@ export default function LocationAutocomplete(props: {
         setOpen(false);
       }
     } else if (e.key === 'Escape') {
+      // Handled here, so the dialog around it stays open.
+      e.preventDefault();
       setOpen(false);
     }
   }

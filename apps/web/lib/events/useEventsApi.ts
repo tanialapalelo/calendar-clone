@@ -106,22 +106,25 @@ export function useEventsApi(range: { from: Date; to: Date }) {
     };
   }, [refresh]);
 
+  // An undo can run long after it was made, when another period is on screen.
+  const refreshNow = useRef(refresh);
+  useEffect(() => {
+    refreshNow.current = refresh;
+  }, [refresh]);
+
   /** Runs a change, then shows the result. A failed one puts the old state back. */
-  const mutate = useCallback(
-    async <T>(change: () => Promise<T>): Promise<T> => {
-      setMutating(true);
-      try {
-        return await change();
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
-        throw err;
-      } finally {
-        await refresh({ silent: true });
-        setMutating(false);
-      }
-    },
-    [refresh],
-  );
+  const mutate = useCallback(async <T>(change: () => Promise<T>): Promise<T> => {
+    setMutating(true);
+    try {
+      return await change();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
+      throw err;
+    } finally {
+      await refreshNow.current({ silent: true });
+      setMutating(false);
+    }
+  }, []);
 
   const addEvent = useCallback(
     (evt: CalendarEvent, opts?: { notifyGuests?: boolean }) =>

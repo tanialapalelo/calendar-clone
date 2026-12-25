@@ -37,6 +37,25 @@ describe('EventFullscreenForm reminders', () => {
   });
 });
 
+describe('EventFullscreenForm time zone', () => {
+  it('does not give an event a zone it did not have', async () => {
+    const onSave = vi.fn();
+    renderForm({
+      onSave,
+      event: {
+        id: 'e1',
+        title: 'Old',
+        start: '2026-12-22T09:00:00.000Z',
+        end: '2026-12-22T10:00:00.000Z',
+        allDay: false,
+      } as unknown as CalendarEvent,
+    });
+    screen.getByRole('button', { name: 'Save' }).click();
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0]![0].timeZone).toBeUndefined();
+  });
+});
+
 describe('EventFullscreenForm draft', () => {
   it('opens with what was typed in the compact dialog', async () => {
     sessionStorage.clear();

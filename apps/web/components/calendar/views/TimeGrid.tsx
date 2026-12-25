@@ -170,13 +170,14 @@ export function TimeGrid({
       dragRef.current = at(m.clientX, m.clientY);
       setDrag(dragRef.current);
     };
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
       stopRef.current?.();
       stopRef.current = null;
       const d = dragRef.current;
       dragRef.current = null;
       setDrag(null);
-      setTimeout(() => (draggedRef.current = false), 0);
+      settle = setTimeout(() => (draggedRef.current = false), 0);
       return d;
     };
     const up = () => {
@@ -189,7 +190,17 @@ export function TimeGrid({
     };
     const cancel = () => void stop();
     const key = (k: KeyboardEvent) => {
-      if (k.key === 'Escape') cancel();
+      if (k.key !== 'Escape') return;
+      cancel();
+      // The button is still down. Letting go ends in a click, which must not
+      // open anything either.
+      clearTimeout(settle);
+      draggedRef.current = true;
+      window.addEventListener(
+        'pointerup',
+        () => setTimeout(() => (draggedRef.current = false), 0),
+        { once: true },
+      );
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

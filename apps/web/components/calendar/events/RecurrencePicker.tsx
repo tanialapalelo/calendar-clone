@@ -19,11 +19,18 @@ export default function RecurrencePicker(props: {
   onChange: (v: RecurrenceValue) => void;
   startDate?: Date;
   allDay?: boolean;
+  timeZone?: string;
+  /**
+   * One occurrence of a series is being edited. Another date for it does not
+   * change how the series repeats; the server moves the rule when all of it moves.
+   */
+  occurrence?: boolean;
 }) {
-  const { value, onChange, allDay = false } = props;
+  const { value, onChange, allDay = false, timeZone, occurrence } = props;
   const start = props.startDate && isValid(props.startDate) ? props.startDate : null;
   const rule = value?.rrule ?? null;
   const [preset, setPreset] = useState<Preset>(() => (start ? presetOf(rule, start) : 'none'));
+  const [seriesRule] = useState(rule);
   const [customOpen, setCustomOpen] = useState(false);
 
   // "Weekly on Wednesday" is written into the rule. When the start date moves the
@@ -32,6 +39,7 @@ export default function RecurrencePicker(props: {
   const startTime = start?.getTime() ?? null;
   useEffect(() => {
     if (startTime === null || !['weekly', 'monthly', 'monthlyNth'].includes(preset)) return;
+    if (occurrence && rule === seriesRule) return;
     const next = presetRule(preset, new Date(startTime));
     if (next && presetOf(rule, new Date(startTime)) !== preset) onChange({ rrule: next });
     // Only a new start date or preset re-derives the rule.
@@ -49,7 +57,7 @@ export default function RecurrencePicker(props: {
       ['monthlyNth', `Monthly on the ${n === -1 ? 'last' : NTH[n]} ${day}`],
       ['yearly', `Annually on ${format(start, 'MMMM d')}`],
       ['weekday', 'Every weekday (Monday to Friday)'],
-      ['custom', (preset === 'custom' && describeRule(rule)) || 'Custom...'],
+      ['custom', (preset === 'custom' && describeRule(rule, timeZone)) || 'Custom...'],
     );
   }
 
@@ -85,6 +93,7 @@ export default function RecurrencePicker(props: {
         <CustomRecurrenceDialog
           startDate={start ?? new Date()}
           allDay={allDay}
+          timeZone={timeZone}
           initialRule={rule}
           onClose={() => setCustomOpen(false)}
           onSave={(rrule) => {

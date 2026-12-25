@@ -1,8 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { TaskForm } from './TaskForm';
-import { EventForm } from './EventForm';
+import { EventFormHost as EventForm, TaskFormHost as TaskForm } from './test-hosts';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 

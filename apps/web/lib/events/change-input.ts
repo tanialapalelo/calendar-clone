@@ -38,6 +38,9 @@ export function changeInput(
   opts: Options,
 ): Partial<EventInput> {
   const input: Partial<EventInput> = { ...toEventInput(next), notifyGuests: opts.notifyGuests };
+  // Only asked for when there is no meeting from the server yet, so a link that
+  // is there was typed by hand and gives way.
+  if (input.addMeeting) input.regenerateMeeting = true;
   // One occurrence has the series' guests; sending them back is an error the
   // moment they differ, so they are left out.
   if (opts.scope === 'this') delete input.guests;

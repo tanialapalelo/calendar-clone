@@ -52,8 +52,9 @@ export function WhenFields(props: {
 }) {
   const { value: w, onChange, showTimeZone } = props;
   const { defaultDuration } = useSettings().settings;
-  const [startDay, endDay] = [w.start.slice(0, 10), w.end.slice(0, 10)];
-  const [startTime, endTime] = [w.start.slice(11, 16), w.end.slice(11, 16)];
+  // Split, not cut at fixed places: an empty date leaves "T09:00".
+  const [startDay = '', startTime = ''] = w.start.split('T');
+  const [endDay = '', endTime = ''] = w.end.split('T');
 
   return (
     <div className="space-y-3">

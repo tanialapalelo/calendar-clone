@@ -30,6 +30,14 @@ describe('RecurrencePicker', () => {
     expect(onChange.mock.calls[0]![0].rrule).toContain('BYDAY=TH');
   });
 
+  it('leaves the rule of a series alone when one occurrence gets another date', () => {
+    const onChange = vi.fn();
+    const props = { value: { rrule: 'FREQ=WEEKLY;BYDAY=WE' }, onChange, occurrence: true };
+    const { rerender } = render(<RecurrencePicker {...props} startDate={wednesday} />);
+    rerender(<RecurrencePicker {...props} startDate={thursday} />);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('moves a monthly rule to the new day of the month', () => {
     const onChange = vi.fn();
     const props = { value: { rrule: 'FREQ=MONTHLY;BYMONTHDAY=23' }, onChange };

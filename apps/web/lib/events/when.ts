@@ -93,6 +93,14 @@ export function withStart(w: When, start: string): When {
   return { ...w, start, end: new Date(end + to - from).toISOString().slice(0, 16) };
 }
 
+/** The same start with a fixed length: a day when all-day, else these minutes. */
+export function withMinutes(w: When, minutes: number): When {
+  if (w.allDay) return { ...w, end: w.start };
+  const start = toInstant(w.start, 'UTC');
+  if (!isValid(start)) return { ...w, end: w.start };
+  return { ...w, end: addMinutes(start, minutes).toISOString().slice(0, 16) };
+}
+
 export function withAllDay(w: When, allDay: boolean, minutes: number): When {
   if (allDay) return { ...w, allDay };
   const start = parseISO(w.start);

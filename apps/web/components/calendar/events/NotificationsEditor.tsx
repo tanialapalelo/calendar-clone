@@ -11,8 +11,9 @@ const MAX_REMINDERS = 10;
 export default function NotificationsEditor(props: {
   value?: NotificationItem[];
   onChange: (next: NotificationItem[]) => void;
+  max?: number;
 }) {
-  const { value = [], onChange } = props;
+  const { value = [], onChange, max = MAX_REMINDERS } = props;
   const update = (id: string, patch: Partial<NotificationItem>) =>
     onChange(
       value.map((n) => {
@@ -72,7 +73,7 @@ export default function NotificationsEditor(props: {
           </button>
         </div>
       ))}
-      {value.length < MAX_REMINDERS && (
+      {value.length < max && (
         <button
           type="button"
           onClick={() =>

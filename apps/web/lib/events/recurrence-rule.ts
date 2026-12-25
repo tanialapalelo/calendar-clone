@@ -1,4 +1,7 @@
 import { format, parseISO } from 'date-fns';
+import { localFieldsInZone, zonedWallTimeToUtc } from './zoned-time';
+
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const;
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -19,7 +22,8 @@ export type Rule = {
   other: string[];
 };
 
-export function parseRule(text: string | null | undefined): Rule | null {
+/** `timeZone` is the event's: its last day is a day there. */
+export function parseRule(text: string | null | undefined, timeZone = browserZone()): Rule | null {
   const line = (text ?? '')
     .split('\n')
     .map((l) => l.trim())
@@ -53,12 +57,14 @@ export function parseRule(text: string | null | undefined): Rule | null {
         const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?/.exec(value);
         if (!m) break;
         // The end is stored as the last moment of the day, in UTC. 23:59:59Z is
-        // an all-day event's; anything else is that moment on this clock.
+        // an all-day event's; anything else is that moment on the event's clock.
         const allDay = !m[4] || `${m[4]}${m[5]}${m[6]}` === '235959' || !m[7];
         const day = `${m[1]}-${m[2]}-${m[3]}`;
-        rule.until = allDay
-          ? day
-          : format(new Date(`${day}T${m[4]}:${m[5]}:${m[6]}Z`), 'yyyy-MM-dd');
+        if (allDay) rule.until = day;
+        else {
+          const f = localFieldsInZone(new Date(`${day}T${m[4]}:${m[5]}:${m[6]}Z`), timeZone);
+          rule.until = `${f.y}-${String(f.m + 1).padStart(2, '0')}-${String(f.d).padStart(2, '0')}`;
+        }
         break;
       }
       default:
@@ -68,7 +74,7 @@ export function parseRule(text: string | null | undefined): Rule | null {
   return known ? rule : null;
 }
 
-export function formatRule(rule: Rule, allDay: boolean): string {
+export function formatRule(rule: Rule, allDay: boolean, timeZone = browserZone()): string {
   const parts = [`FREQ=${rule.freq}`];
   if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
   if (rule.byDay.length > 0) parts.push(`BYDAY=${rule.byDay.join(',')}`);
@@ -76,10 +82,20 @@ export function formatRule(rule: Rule, allDay: boolean): string {
   parts.push(...rule.other);
   if (rule.until) {
     // All-day occurrences are UTC midnights, so their last day ends in UTC.
-    const end = new Date(allDay ? `${rule.until}T23:59:59Z` : `${rule.until}T23:59:59`);
+    const [y, m, d] = rule.until.split('-').map(Number) as [number, number, number];
+    const end = zonedWallTimeToUtc(y, m - 1, d, 23, 59, 59, allDay ? 'UTC' : timeZone);
     parts.push(`UNTIL=${end.toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`);
   } else if (rule.count) parts.push(`COUNT=${rule.count}`);
   return parts.join(';');
+}
+
+type Clock = { allDay: boolean; timeZone: string };
+
+/** The rule after the event got another time zone or became all-day: the last day stays. */
+export function moveRuleEnd(text: string | null, from: Clock, to: Clock): string | null {
+  if (from.allDay === to.allDay && from.timeZone === to.timeZone) return text;
+  const rule = parseRule(text, from.timeZone);
+  return rule?.until ? formatRule(rule, to.allDay, to.timeZone) : text;
 }
 
 /** Which weekday of its month a date is: 3 for the third Thursday, -1 for a fifth one. */
@@ -128,8 +144,8 @@ const list = (words: string[]) =>
   words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
 /** The rule in words, such as "Every 2 weeks on Monday and Friday, until Mar 1, 2027". */
-export function describeRule(text: string | null | undefined): string | null {
-  const rule = parseRule(text);
+export function describeRule(text: string | null | undefined, timeZone?: string): string | null {
+  const rule = parseRule(text, timeZone);
   if (!rule) return null;
   const unit = { DAILY: 'day', WEEKLY: 'week', MONTHLY: 'month', YEARLY: 'year' }[rule.freq];
   let out =

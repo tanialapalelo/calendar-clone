@@ -161,6 +161,8 @@ export type EventInput = {
   busyStatus?: 'free' | 'busy';
   /** Asks the server for a new meeting link. */
   addMeeting?: boolean;
+  /** Replaces a link there already is with the new one. */
+  regenerateMeeting?: boolean;
   meetingProvider?: string;
   /** Null removes the meeting. */
   meetingUrl?: string | null;
@@ -269,9 +271,14 @@ export type FreeBusy = {
   busy: { start: string; end: string }[];
 };
 
-export function freeBusy(emails: string[], from: Date, to: Date) {
+export function freeBusy(emails: string[], from: Date, to: Date, excludeEventId?: string) {
   return apiFetch<FreeBusy[]>('/v1/freebusy', {
     method: 'POST',
-    body: JSON.stringify({ emails, from: from.toISOString(), to: to.toISOString() }),
+    body: JSON.stringify({
+      emails,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      excludeEventId,
+    }),
   });
 }

@@ -1,4 +1,4 @@
-import { descriptionHtml, htmlText } from './sanitize-html';
+import { descriptionHtml, htmlText, storedHtml } from './sanitize-html';
 import { toEventInput } from '@/lib/api/events';
 
 const MAX_EVENTS = 50;
@@ -7,7 +7,7 @@ const MAX_BYTES = 80_000;
 
 /** Too long to keep whole: cutting HTML would leave half a tag, so its text is cut. */
 function importedDescription(value: string): string {
-  const html = descriptionHtml(value);
+  const html = storedHtml(descriptionHtml(value));
   return html.length <= 8000 ? html : htmlText(html).slice(0, 8000);
 }
 

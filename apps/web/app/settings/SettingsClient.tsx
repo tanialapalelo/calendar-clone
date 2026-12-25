@@ -167,6 +167,7 @@ export function SettingsClient() {
             <div className="text-sm">
               <p className="mb-2">Default reminders for events with a time</p>
               <NotificationsEditor
+                max={5}
                 value={settings.defaultReminders}
                 onChange={(defaultReminders) => void save({ defaultReminders })}
               />

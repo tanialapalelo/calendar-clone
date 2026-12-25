@@ -18,22 +18,24 @@ import LocationAutocomplete from '@/components/calendar/events/LocationAutoCompl
 import { primaryButton, quietButton } from '@/components/ui/Dialog';
 import { saveEventDraft } from '@/lib/events/draft';
 import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
-import { type When, whenError, whenFields, whenFromSlot } from '@/lib/events/when';
+import { type When, whenError, whenFields } from '@/lib/events/when';
 import { useSettings } from '@/lib/settings/useSettings';
 import type { CreateSlot } from '@/types/create-slot';
 
 export function EventForm(props: {
   slot: CreateSlot;
+  title: string;
+  onTitle: (title: string) => void;
+  when: When;
+  onWhen: (when: When) => void;
   calendarId?: string;
   onClose: () => void;
   /** Return the request's promise so Save stays disabled until it settles. */
   onCreate: (event: CalendarEvent) => void | Promise<unknown>;
 }) {
-  const { slot, onClose, onCreate } = props;
+  const { slot, title, onTitle, when, onWhen, onClose, onCreate } = props;
   const router = useRouter();
   const { settings } = useSettings();
-  const [title, setTitle] = useState('');
-  const [when, setWhen] = useState<When>(() => whenFromSlot(slot, settings.defaultDuration));
   const [guests, setGuests] = useState<Guest[]>([]);
   const [pendingGuest, setPendingGuest] = useState('');
   const [location, setLocation] = useState('');
@@ -104,14 +106,14 @@ export function EventForm(props: {
         aria-label="Title"
         className="w-full border-b border-[var(--gcal-border)] bg-transparent py-2 text-xl text-[var(--gcal-text)] placeholder:text-[var(--gcal-text-muted)] focus:border-[#0B57D0] focus:outline-none"
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => onTitle(e.target.value)}
         maxLength={MAX_TITLE_LENGTH}
         placeholder="Add title"
         autoFocus
       />
       <div className="flex gap-3">
         <ClockIcon size={18} className={icon} aria-hidden="true" />
-        <WhenFields value={when} onChange={setWhen} />
+        <WhenFields value={when} onChange={onWhen} />
       </div>
       <div className="flex gap-3">
         <UsersIcon size={18} className={icon} aria-hidden="true" />

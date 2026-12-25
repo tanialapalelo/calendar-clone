@@ -4,18 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LogOutIcon, Trash2Icon, UserIcon } from 'lucide-react';
+import { forget } from '@/lib/auth/forget';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { API_URL, apiFetch } from '@/lib/api/client';
-import { resetCalendars } from '@/lib/calendars/useCalendarsApi';
-import { resetSettings } from '@/lib/settings/useSettings';
-
-/** Nothing of this person stays in the browser for the next one. */
-function forget() {
-  resetCalendars();
-  resetSettings();
-  localStorage.removeItem('calclone:hidden-calendars');
-  localStorage.removeItem('calclone:shown-reminders');
-}
 
 export function UserMenu() {
   const state = useCurrentUser();

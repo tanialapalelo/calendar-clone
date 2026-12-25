@@ -33,6 +33,7 @@ import { eventFormOption, eventVisibilityOptions, statusOptions } from '@/consta
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { getCalendarColor, useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
 import type { EventDraft } from '@/lib/events/draft';
+import { moveRuleEnd } from '@/lib/events/recurrence-rule';
 import { MAX_TITLE_LENGTH, NO_TITLE, titleForSave } from '@/lib/events/title';
 import {
   browserZone,
@@ -106,6 +107,7 @@ export function EventFullscreenForm(props: Props) {
     event ? (event.title === NO_TITLE ? '' : event.title) : (draft?.title ?? ''),
   );
   const [when, setWhen] = useState<When>(() => initialWhen(props, settings.defaultDuration));
+  const [openedIn] = useState(when.timeZone);
   const [recurrence, setRecurrence] = useState<RecurrenceValue>({
     rrule: event?.recurrence ?? draft?.recurrence ?? null,
   });
@@ -159,6 +161,12 @@ export function EventFullscreenForm(props: Props) {
     ? getCalendarColor(calendars[calendarIndex], calendarIndex)
     : '#039BE5';
 
+  const changeWhen = (next: When) => {
+    setWhen(next);
+    const rrule = moveRuleEnd(recurrence.rrule ?? null, when, next);
+    if (rrule !== recurrence.rrule) setRecurrence({ rrule });
+  };
+
   const submit = async () => {
     if (saving) return;
     const { emails, bad } = parseEmails(pendingGuest);
@@ -177,7 +185,8 @@ export function EventFullscreenForm(props: Props) {
       id: event?.id ?? crypto.randomUUID(),
       title: titleForSave(title),
       ...whenFields(when),
-      timeZone: when.timeZone,
+      // An event saved without a zone is shown in the browser's, which is not a change.
+      timeZone: event && when.timeZone === openedIn ? event.timeZone : when.timeZone,
       recurrence: recurrence.rrule ?? null,
       description,
       isTask,
@@ -259,12 +268,14 @@ export function EventFullscreenForm(props: Props) {
       )}
 
       <div className="mt-4 space-y-3 sm:ml-14">
-        <WhenFields value={when} onChange={setWhen} showTimeZone />
+        <WhenFields value={when} onChange={changeWhen} showTimeZone />
         <RecurrencePicker
           value={recurrence}
           onChange={setRecurrence}
           startDate={parseISO(when.start)}
           allDay={when.allDay}
+          timeZone={when.timeZone}
+          occurrence={!!event?.recurringEventId}
         />
       </div>
 
@@ -296,7 +307,8 @@ export function EventFullscreenForm(props: Props) {
               me={user.status === 'authenticated' ? user.user.email : ''}
               guests={guests.map((g) => g.email)}
               when={when}
-              onChange={setWhen}
+              onChange={changeWhen}
+              excludeEventId={event?.recurringEventId ?? event?.id}
             />
           )}
 

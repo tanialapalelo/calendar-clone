@@ -19,9 +19,11 @@ export function FindTime(props: {
   me: string;
   guests: string[];
   when: When;
+  /** The event being edited, which must not clash with itself. */
+  excludeEventId?: string;
   onChange: (w: When) => void;
 }) {
-  const { me, guests, when, onChange } = props;
+  const { me, guests, when, excludeEventId, onChange } = props;
   const { timeFormat, defaultDuration } = useSettings().settings;
   const start = toInstant(when.start, when.timeZone);
   const end = toInstant(when.end, when.timeZone);
@@ -40,7 +42,7 @@ export function FindTime(props: {
   const [answer, setAnswer] = useState<{ query: string; people: FreeBusy[] | null } | null>(null);
   useEffect(() => {
     let current = true;
-    freeBusy(emails, day, addDays(day, DAYS))
+    freeBusy(emails, day, addDays(day, DAYS), excludeEventId)
       .then((people) => current && setAnswer({ query, people }))
       .catch(() => current && setAnswer({ query, people: null }));
     return () => {

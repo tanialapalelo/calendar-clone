@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeRule,
   formatRule,
+  moveRuleEnd,
   nthWeekday,
   parseRule,
   type Preset,
@@ -30,6 +31,20 @@ describe('recurrence rules', () => {
     expect(parseRule(formatRule(rule, false))!.until).toBe('2027-03-01');
     expect(formatRule(rule, true)).toBe('FREQ=DAILY;UNTIL=20270301T235959Z');
     expect(parseRule(formatRule(rule, true))!.until).toBe('2027-03-01');
+  });
+
+  it('ends on the last day where the event is, not where the browser is', () => {
+    const rule = { ...parseRule('FREQ=DAILY')!, until: '2027-03-01' };
+    const text = formatRule(rule, false, 'America/New_York');
+    expect(text).toBe('FREQ=DAILY;UNTIL=20270302T045959Z');
+    expect(parseRule(text, 'America/New_York')!.until).toBe('2027-03-01');
+    const from = { allDay: false, timeZone: 'America/New_York' };
+    expect(moveRuleEnd(text, from, { allDay: false, timeZone: 'Asia/Jakarta' })).toBe(
+      'FREQ=DAILY;UNTIL=20270301T165959Z',
+    );
+    expect(moveRuleEnd('FREQ=DAILY;COUNT=3', from, { ...from, allDay: true })).toBe(
+      'FREQ=DAILY;COUNT=3',
+    );
   });
 
   it('keeps parts it has no controls for', () => {

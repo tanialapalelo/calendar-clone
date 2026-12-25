@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: (...a: unknown[]) => mockPush(...a) }),
 }));
 
-import { EventForm } from './EventForm';
+import { EventFormHost as EventForm } from './test-hosts';
 import { peekEventDraft } from '@/lib/events/draft';
 
 describe('EventForm', () => {

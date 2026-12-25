@@ -28,16 +28,17 @@ const NTH = ['', 'first', 'second', 'third', 'fourth'];
 export function CustomRecurrenceDialog(props: {
   startDate: Date;
   allDay: boolean;
+  timeZone?: string;
   initialRule?: string | null;
   onSave: (rrule: string) => void;
   onClose: () => void;
 }) {
-  const { startDate, allDay, initialRule, onSave, onClose } = props;
+  const { startDate, allDay, timeZone, initialRule, onSave, onClose } = props;
   const { weekStart } = useSettings().settings;
   const { n, code } = nthWeekday(startDate);
   const [rule, setRule] = useState<Rule>(
     () =>
-      parseRule(initialRule) ?? {
+      parseRule(initialRule, timeZone) ?? {
         freq: 'WEEKLY',
         interval: 1,
         byDay: [code],
@@ -61,7 +62,7 @@ export function CustomRecurrenceDialog(props: {
     // A weekly rule needs a day.
     if (next.length > 0) patch({ byDay: DAY_CODES.filter((c) => next.includes(c)) });
   };
-  const text = formatRule(rule, allDay);
+  const text = formatRule(rule, allDay, timeZone);
   const ends = rule.until ? 'on' : rule.count ? 'after' : 'never';
 
   return (
@@ -221,7 +222,7 @@ export function CustomRecurrenceDialog(props: {
             <span>times</span>
           </div>
         </fieldset>
-        <p className="text-sm text-[var(--gcal-text-muted)]">{describeRule(text)}</p>
+        <p className="text-sm text-[var(--gcal-text-muted)]">{describeRule(text, timeZone)}</p>
       </div>
     </Dialog>
   );

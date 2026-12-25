@@ -6,6 +6,8 @@ import { useRef, useState } from 'react';
 import { EventForm } from '@/components/calendar/events/forms/EventForm';
 import { TaskForm } from '@/components/calendar/events/forms/TaskForm';
 import { modeOptions } from '@/constants';
+import { type When, whenFromSlot } from '@/lib/events/when';
+import { useSettings } from '@/lib/settings/useSettings';
 import { useModalA11y } from '@/lib/hooks/useModalA11y';
 import type { CreateSlot } from '@/types/create-slot';
 
@@ -21,6 +23,10 @@ export function CreateEventModal(props: {
 }) {
   const { slot, initialKind = 'event', onClose, onCreate } = props;
   const [mode, setMode] = useState<Kind>(initialKind);
+  const { settings } = useSettings();
+  const [title, setTitle] = useState('');
+  const [when, setWhen] = useState<When>(() => whenFromSlot(slot, settings.defaultDuration));
+  const shared = { title, onTitle: setTitle, when, onWhen: setWhen, onClose };
   const containerRef = useRef<HTMLDivElement>(null);
   useModalA11y({ open: true, onClose, containerRef });
 
@@ -70,11 +76,13 @@ export function CreateEventModal(props: {
             <XIcon size={18} aria-hidden="true" />
           </button>
         </div>
-        {mode === 'event' ? (
-          <EventForm slot={slot} onClose={onClose} onCreate={create} />
-        ) : (
-          <TaskForm slot={slot} onClose={onClose} onCreate={create} />
-        )}
+        {/* Both stay, so guests or a note typed in one are there on the way back. */}
+        <div hidden={mode !== 'event'}>
+          <EventForm {...shared} slot={slot} onCreate={create} />
+        </div>
+        <div hidden={mode !== 'task'}>
+          <TaskForm {...shared} onCreate={create} />
+        </div>
       </div>
     </div>
   );

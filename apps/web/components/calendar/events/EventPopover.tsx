@@ -106,7 +106,7 @@ export function EventPopover(props: Props) {
   const isGuest = event.access === 'guest';
   const canEdit = event.canEdit !== false;
   const guests = (event.attendees ?? []).filter((a) => a.email !== event.organizer?.email);
-  const rule = describeRule(event.recurrence);
+  const rule = describeRule(event.recurrence, event.timeZone);
   const calendar = calendars.find((c) => c.id === event.calendarId);
   const kind = event.isTask ? 'task' : 'event';
   const answered = guests.filter((g) => g.rsvp === 'accepted').length;

@@ -225,18 +225,18 @@ export default function CalendarPageClient() {
   const handlePickSearchResult = async (ev: CalendarEvent, rect: DOMRect) => {
     if (visibleEvents.some((e) => e.id === ev.id || e.recurringEventId === ev.id))
       return openEventPopover(ev.id, rect);
-    let start = ev.start;
+    const dayOf = (e: { start: string; startDate?: string | null }) =>
+      ev.allDay ? new Date(`${(e.startDate ?? e.start).slice(0, 10)}T00:00:00`) : new Date(e.start);
+    let day = dayOf(ev);
     if (ev.recurrence) {
       try {
-        start = (await nextOccurrence(ev.id)).startAt;
+        const next = await nextOccurrence(ev.id);
+        day = dayOf({ start: next.startAt, startDate: next.startDate });
       } catch {
         // A finished series: its first date does.
       }
     }
-    navigate({
-      date: ev.allDay ? new Date(`${start.slice(0, 10)}T00:00:00`) : new Date(start),
-      view: 'day',
-    });
+    navigate({ date: day, view: 'day' });
   };
 
   // ── Reminders ──────────────────────────────────────────────────────────────

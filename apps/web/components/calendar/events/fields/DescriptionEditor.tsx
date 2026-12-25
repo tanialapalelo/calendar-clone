@@ -9,7 +9,7 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { descriptionHtml, htmlText, sanitizeHtml } from '@/lib/events/sanitize-html';
+import { descriptionHtml, htmlText, sanitizeHtml, storedHtml } from '@/lib/events/sanitize-html';
 
 const TOOLS = [
   { command: 'bold', label: 'Bold', Icon: BoldIcon },
@@ -33,7 +33,7 @@ export function DescriptionEditor(props: { initial: string; onChange: (html: str
 
   const report = () => {
     const html = ref.current?.innerHTML ?? '';
-    props.onChange(htmlText(html) ? sanitizeHtml(html) : '');
+    props.onChange(htmlText(html) ? storedHtml(sanitizeHtml(html)) : '');
   };
 
   const run = (command: string) => {

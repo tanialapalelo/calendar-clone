@@ -63,10 +63,24 @@ export function htmlText(html: string): string {
   return (new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '').trim();
 }
 
+const hasTags = (value: string) => /<\/?[a-z][^>]*>/i.test(value);
+
+/**
+ * Rich text the way it is stored: always inside a tag. "Q&amp;A" alone could
+ * be rich text for "Q&A" or plain text that says "Q&amp;A".
+ */
+export function storedHtml(html: string): string {
+  return hasTags(html) ? html : `<div>${html}</div>`;
+}
+
 /** A stored description, safe to show. Plain text (imports, older events) keeps its line breaks. */
 export function descriptionHtml(value: string): string {
-  if (/<\/?[a-z][^>]*>/i.test(value)) return sanitizeHtml(value);
+  return hasTags(value) ? sanitizeHtml(value) : textToHtml(value);
+}
+
+/** Text somebody typed, "<" and all, as rich text. */
+export function textToHtml(text: string): string {
   const el = document.createElement('div');
-  el.textContent = value;
+  el.textContent = text;
   return el.innerHTML.replace(/\r?\n/g, '<br>');
 }
