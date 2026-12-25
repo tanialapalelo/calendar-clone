@@ -1,18 +1,21 @@
 'use client';
 
 import { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
-import { PALETTE as DEFAULT_PALETTE } from '@/constants';
+import { PALETTE as DEFAULT_PALETTE, PALETTE_NAMES } from '@/constants';
 import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 
 type Props = {
-  value?: string;
-  onChange: (hex: string) => void;
+  /** Null means the calendar's own colour. */
+  value: string | null;
+  calendarColor: string;
+  onChange: (hex: string | null) => void;
   palette?: string[];
   ariaLabel?: string;
 };
 
 export default function ColorPicker({
   value,
+  calendarColor,
   onChange,
   palette = DEFAULT_PALETTE,
   ariaLabel = 'Select event color',
@@ -32,9 +35,9 @@ export default function ColorPicker({
     const el = btnRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const W = 90;
+    const W = 220;
 
-    const left = rect.left;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - W - 8));
     const top = rect.bottom;
 
     setPopupStyle({
@@ -86,10 +89,10 @@ export default function ColorPicker({
         buttons[(idx - 1 + buttons.length) % buttons.length]?.focus();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        buttons[(idx + 3) % buttons.length]?.focus();
+        buttons[(idx + 6) % buttons.length]?.focus();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        buttons[(idx - 3 + buttons.length) % buttons.length]?.focus();
+        buttons[(idx - 6 + buttons.length) % buttons.length]?.focus();
       }
     }
 
@@ -97,7 +100,7 @@ export default function ColorPicker({
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const handleSelect = (hex: string) => {
+  const handleSelect = (hex: string | null) => {
     onChange(hex);
     setOpen(false);
     // return focus to button after selecting
@@ -120,7 +123,7 @@ export default function ColorPicker({
         <span
           aria-hidden
           className="inline-block h-5 w-5 shrink-0 rounded-full"
-          style={{ backgroundColor: selected }}
+          style={{ backgroundColor: value ?? calendarColor }}
         />
         <ChevronDownIcon size={16} />
       </button>
@@ -128,7 +131,23 @@ export default function ColorPicker({
       {open && (
         <div ref={panelRef} style={popupStyle} role="menu" aria-label="Color palette">
           <div className="rounded-lg bg-white p-3 shadow-lg ring-1 ring-black/5 dark:bg-gray-800 dark:shadow-black/20 dark:ring-white/10">
-            <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              data-swatch
+              role="menuitemradio"
+              aria-checked={value === null}
+              onClick={() => handleSelect(null)}
+              className="mb-3 flex w-full items-center gap-2 text-left text-sm text-[var(--gcal-text)]"
+            >
+              <span
+                aria-hidden="true"
+                className="h-5 w-5 shrink-0 rounded-full"
+                style={{ backgroundColor: calendarColor }}
+              />
+              Calendar color
+              {value === null && <CheckIcon size={14} aria-hidden="true" />}
+            </button>
+            <div className="grid grid-cols-6 gap-3">
               {palette.map((hex) => {
                 const isSelected = selected === hex.toLowerCase();
                 return (
@@ -138,7 +157,8 @@ export default function ColorPicker({
                     type="button"
                     role="menuitemradio"
                     aria-checked={isSelected}
-                    aria-label={`Color ${hex}`}
+                    aria-label={PALETTE_NAMES[hex] ?? hex}
+                    title={PALETTE_NAMES[hex] ?? hex}
                     onClick={() => handleSelect(hex)}
                     className={`relative flex h-5 w-5 items-center justify-center rounded-full focus:ring-2 focus:outline-none ${
                       isSelected ? 'ring-2 ring-[#0B57D0] ring-offset-2' : 'ring-0'

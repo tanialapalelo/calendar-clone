@@ -19,8 +19,13 @@ export default function PrivacyPage() {
           it is verified), and Google&apos;s account identifier. No password is ever stored.
         </li>
         <li>
-          What you create: calendars, events, their descriptions and locations, guest email
-          addresses you add, reminder settings.
+          What you create: calendars, events, tasks, their descriptions and locations, guest email
+          addresses you add, whom you share a calendar with, booking pages, and your settings.
+          Deleted events stay in the trash for 30 days unless you delete them for good.
+        </li>
+        <li>
+          When someone books a time with you: the name, email address and note they type in. They
+          are kept in the event in your calendar.
         </li>
         <li>
           A session cookie that keeps you signed in for up to 7 days. It is needed for the service
@@ -33,6 +38,17 @@ export default function PrivacyPage() {
         <li>
           <strong>Email.</strong> Reminders and invitations are sent through Brevo, an email
           delivery service. It receives the recipient address and the message.
+        </li>
+        <li>
+          <strong>People you share with.</strong> Someone you share a calendar with sees what the
+          permission you chose allows. Someone you invite sees the event, and the other guests
+          unless you hide them. If you create a secret calendar address, anyone who has it can read
+          that calendar until you turn it off.
+        </li>
+        <li>
+          <strong>Video meetings.</strong> If you add a Jitsi meeting, its link leads to
+          meet.jit.si. That service handles the call; nothing is sent to it before someone opens the
+          link.
         </li>
         <li>
           <strong>Location suggestions.</strong> When you type in an event&apos;s location field,
@@ -67,7 +83,7 @@ export default function PrivacyPage() {
           Backups are kept for about 30 days, so deleted data can remain in an old backup until it
           expires. Backups are encrypted in transit and stored privately.
         </li>
-        <li>You can export your events from Settings before deleting.</li>
+        <li>You can export your events from the settings menu before deleting.</li>
       </ul>
 
       <h2 className="mt-6 mb-2 text-lg font-semibold">Logs</h2>

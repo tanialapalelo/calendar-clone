@@ -1,108 +1,138 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { Dialog, primaryButton, quietButton } from '@/components/ui/Dialog';
 import type { RecurrenceScope } from '@/lib/api/events';
+import type { SaveOptions } from '@/lib/events/useEventsApi';
 
+const LABELS: Record<RecurrenceScope, string> = {
+  this: 'This event',
+  following: 'This and following events',
+  all: 'All events',
+};
+const ALL: RecurrenceScope[] = ['this', 'following', 'all'];
+
+/** Which occurrences a change is for, and whether guests hear about it. */
 export function RecurrenceScopeModal(props: {
   open: boolean;
-  title: string; // e.g. "Delete recurring event"
-  defaultScope?: RecurrenceScope;
+  title: string;
+  /** Empty for an event that does not repeat. */
+  scopes?: RecurrenceScope[];
+  askNotify?: boolean;
   onCancel: () => void;
-  onConfirm: (scope: RecurrenceScope) => void;
+  onConfirm: (scope: RecurrenceScope, notifyGuests?: boolean) => void;
 }) {
-  const { open, title, defaultScope = 'this', onCancel, onConfirm } = props;
-  const [scope, setScope] = useState<RecurrenceScope>(defaultScope);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onCancel]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
-      const el = dialogRef.current;
-      if (!el) return;
-      if (e.target instanceof Node && !el.contains(e.target)) onCancel();
-    };
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [open, onCancel]);
-
+  const { open, title, scopes = ALL, askNotify, onCancel, onConfirm } = props;
+  const [scope, setScope] = useState<RecurrenceScope>(scopes[0] ?? 'all');
+  const [notify, setNotify] = useState(true);
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="recurrence-scope-title"
-        className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
-      >
-        <div id="recurrence-scope-title" className="text-2xl font-semibold text-gray-900">
-          {title}
-        </div>
-
-        <div
-          role="radiogroup"
-          aria-labelledby="recurrence-scope-title"
-          className="mt-6 space-y-4 text-gray-800"
-        >
-          <label className="flex items-center gap-3">
-            <input
-              type="radio"
-              name="rec-scope"
-              autoFocus
-              checked={scope === 'this'}
-              onChange={() => setScope('this')}
-            />
-            <span>This event</span>
-          </label>
-
-          <label className="flex items-center gap-3">
-            <input
-              type="radio"
-              name="rec-scope"
-              checked={scope === 'following'}
-              onChange={() => setScope('following')}
-            />
-            <span>This and following events</span>
-          </label>
-
-          <label className="flex items-center gap-3">
-            <input
-              type="radio"
-              name="rec-scope"
-              checked={scope === 'all'}
-              onChange={() => setScope('all')}
-            />
-            <span>All events</span>
-          </label>
-        </div>
-
-        <div className="mt-8 flex justify-end gap-3">
-          <button
-            type="button"
-            className="rounded-full px-5 py-2 text-sm font-semibold text-blue-600 hover:bg-blue-50"
-            onClick={onCancel}
-          >
+    <Dialog
+      title={title}
+      onClose={onCancel}
+      footer={
+        <>
+          <button type="button" className={quietButton} onClick={onCancel}>
             Cancel
           </button>
           <button
             type="button"
-            className="rounded-full bg-blue-600 px-6 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-            onClick={() => onConfirm(scope)}
+            className={primaryButton}
+            onClick={() => (askNotify ? onConfirm(scope, notify) : onConfirm(scope))}
           >
             OK
           </button>
+        </>
+      }
+    >
+      {scopes.length > 0 && (
+        <div role="radiogroup" aria-label={title} className="space-y-1">
+          {scopes.map((s) => (
+            <label key={s} className="flex cursor-pointer items-center gap-3 py-1.5 text-sm">
+              <input
+                type="radio"
+                name="rec-scope"
+                className="h-4 w-4 accent-[#0B57D0]"
+                checked={scope === s}
+                onChange={() => setScope(s)}
+              />
+              {LABELS[s]}
+            </label>
+          ))}
         </div>
-      </div>
-    </div>
+      )}
+      {askNotify && (
+        <label className="mt-2 flex cursor-pointer items-center gap-3 py-1.5 text-sm">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-[#0B57D0]"
+            checked={notify}
+            onChange={(e) => setNotify(e.target.checked)}
+          />
+          Email the guests about this
+        </label>
+      )}
+    </Dialog>
   );
+}
+
+type Request = {
+  title: string;
+  scopes: RecurrenceScope[];
+  askNotify: boolean;
+  resolve: (choice: SaveOptions | null) => void;
+};
+
+/** True when somebody besides the organizer is on the event. */
+export const hasGuests = (ev: CalendarEvent) =>
+  (ev.attendees ?? []).some((a) => a.email !== ev.organizer?.email);
+
+/**
+ * Asks what a change is for, only when there is something to ask. Resolves to
+ * the choice, or null when it was called off.
+ */
+export function useChangePrompt() {
+  const [request, setRequest] = useState<Request | null>(null);
+  const ask = useCallback(
+    (
+      ev: CalendarEvent,
+      action: 'update' | 'delete',
+      opts: { scopes?: RecurrenceScope[]; guests?: boolean } = {},
+    ): Promise<SaveOptions | null> => {
+      const scopes = ev.isRecurringInstance ? (opts.scopes ?? ALL) : [];
+      // A guest who deletes only leaves the event; there is nobody to tell.
+      const leaving = ev.access === 'guest' && action === 'delete';
+      const askNotify = !leaving && (opts.guests ?? hasGuests(ev));
+      if (scopes.length === 0 && !askNotify) return Promise.resolve({});
+      const kind = ev.isTask ? 'task' : 'event';
+      const what = scopes.length > 0 ? `repeating ${kind}` : kind;
+      return new Promise((resolve) =>
+        setRequest({
+          title: `${action === 'delete' ? 'Delete' : 'Change'} ${what}`,
+          scopes,
+          askNotify,
+          resolve,
+        }),
+      );
+    },
+    [],
+  );
+  const finish = (choice: SaveOptions | null) => {
+    request?.resolve(choice);
+    setRequest(null);
+  };
+  const prompt = request && (
+    <RecurrenceScopeModal
+      open
+      title={request.title}
+      scopes={request.scopes}
+      askNotify={request.askNotify}
+      onCancel={() => finish(null)}
+      onConfirm={(scope, notifyGuests) =>
+        finish({ scope: request.scopes.length > 0 ? scope : undefined, notifyGuests })
+      }
+    />
+  );
+  return { ask, prompt };
 }

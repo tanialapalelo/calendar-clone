@@ -23,23 +23,18 @@ function parseIsoDateOnly(value: string | undefined): Date {
   return Number.isNaN(dt.getTime()) ? new Date() : dt;
 }
 
-function parseView(value: string | undefined): CalendarView {
-  if (value === 'year' || value === 'month' || value === 'week' || value === 'day') return value;
-  return 'month';
-}
-
 export async function generateMetadata({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
 }): Promise<Metadata> {
   const sp = await searchParams;
-  const view = parseView(getFirst(sp, 'view'));
+  const view = getFirst(sp, 'view');
   const date = parseIsoDateOnly(getFirst(sp, 'date'));
 
   let title: string;
   if (view === 'year') title = format(date, 'yyyy') + ' year';
-  else if (view === 'day') title = format(date, 'EEEE, MMMM d, yyyy');
+  else if (view === 'day' || view === '4day') title = format(date, 'EEEE, MMMM d, yyyy');
   else title = format(date, 'MMMM yyyy');
 
   return { title };

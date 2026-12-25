@@ -22,14 +22,7 @@ const anchor = { left: 100, top: 100, right: 200, bottom: 130, width: 100, heigh
 
 const view = (onClose = vi.fn(), onDelete = vi.fn()) =>
   render(
-    <EventPopover
-      open
-      anchorRect={anchor}
-      event={event}
-      onClose={onClose}
-      onUpdate={vi.fn()}
-      onDelete={onDelete}
-    />,
+    <EventPopover open anchorRect={anchor} event={event} onClose={onClose} onDelete={onDelete} />,
   );
 
 describe('EventPopover', () => {
@@ -47,7 +40,6 @@ describe('EventPopover', () => {
         anchorRect={anchor}
         event={{ ...event, title: 'A'.repeat(200) }}
         onClose={vi.fn()}
-        onUpdate={vi.fn()}
         onDelete={vi.fn()}
       />,
     );
@@ -56,19 +48,50 @@ describe('EventPopover', () => {
     expect(title.className).not.toContain('truncate');
   });
 
-  it('Escape cancels the delete confirmation and leaves the popover open', async () => {
-    const onClose = vi.fn();
+  it('deletes on one click, since a deleted event can be brought back', async () => {
     const onDelete = vi.fn();
-    view(onClose, onDelete);
-
+    view(vi.fn(), onDelete);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Delete event' }));
-    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect(onDelete).toHaveBeenCalledWith(event);
+  });
 
+  it('closes on Escape', () => {
+    const onClose = vi.fn();
+    view(onClose);
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(onDelete).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Delete event' })).toBeTruthy();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no edit or delete for an event that is only shared for reading', () => {
+    render(
+      <EventPopover
+        open
+        anchorRect={anchor}
+        event={{ ...event, access: 'reader', canEdit: false }}
+        onClose={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Edit event' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete event' })).toBeNull();
+  });
+
+  it('shows a hostile description as text and safe tags only', () => {
+    const { container } = render(
+      <EventPopover
+        open
+        anchorRect={anchor}
+        event={{
+          ...event,
+          description: '<b>Hi</b><img src=x onerror=alert(1)><a href="javascript:alert(1)">go</a>',
+        }}
+        onClose={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('b')?.textContent).toBe('Hi');
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText(/go/).closest('a')).toBeNull();
   });
 
   it('shows where the event is', () => {
@@ -78,7 +101,6 @@ describe('EventPopover', () => {
         anchorRect={anchor}
         event={{ ...event, location: 'Room 4' }}
         onClose={vi.fn()}
-        onUpdate={vi.fn()}
         onDelete={vi.fn()}
       />,
     );

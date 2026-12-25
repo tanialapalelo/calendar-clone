@@ -3,7 +3,8 @@
 import { addMonths, format, isSameDay, isSameMonth, startOfMonth, subMonths } from 'date-fns';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { shortDaysOfWeek } from '@/constants';
+import { shortDaysOfWeek, weekdayOrder } from '@/constants';
+import { useSettings } from '@/lib/settings/useSettings';
 import { generateMonthGrid } from '@/lib/month-grid';
 
 type Props = {
@@ -38,11 +39,12 @@ export function DatePickerCore({ selected, onSelect, density = 'popover' }: Prop
     if (!isSameMonth(cursor, selected)) setCursor(startOfMonth(selected));
   }
 
-  const cells = useMemo(() => generateMonthGrid(cursor), [cursor]);
+  const { weekStart } = useSettings().settings;
+  const cells = useMemo(() => generateMonthGrid(cursor, undefined, weekStart), [cursor, weekStart]);
 
   const isSidebar = density === 'sidebar';
   const cellSize = isSidebar
-    ? 'h-5 w-5 text-[10px] sm:h-6 sm:w-6 sm:text-[11px]'
+    ? 'h-7 w-7 text-xs sm:h-6 sm:w-6 sm:text-[11px]'
     : 'h-8 w-8 text-[13px]';
   const headerLabel = isSidebar ? 'text-xs font-semibold' : 'text-sm font-medium';
   const labelFmt = isSidebar ? 'MMM yyyy' : 'MMMM yyyy';
@@ -75,12 +77,12 @@ export function DatePickerCore({ selected, onSelect, density = 'popover' }: Prop
       </div>
 
       <div className="grid grid-cols-7 text-center">
-        {shortDaysOfWeek.map((d, i) => (
+        {weekdayOrder(weekStart).map((i) => (
           <div
-            key={`${d}-${i}`}
+            key={i}
             className="py-0.5 text-[10px] font-semibold text-[var(--gcal-text-muted,#70757a)]"
           >
-            {d}
+            {shortDaysOfWeek[i]}
           </div>
         ))}
 
@@ -96,7 +98,7 @@ export function DatePickerCore({ selected, onSelect, density = 'popover' }: Prop
           } else if (isSelected) {
             cls += ' bg-[#C2E7FF] font-semibold text-gray-900';
           } else if (!inMonth) {
-            cls += ' text-gray-300 hover:bg-gray-50';
+            cls += ' text-[var(--gcal-text-muted)] opacity-60 hover:bg-[var(--gcal-bg-hover)]';
           } else {
             cls +=
               ' text-[var(--gcal-text,#3c4043)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] dark:text-gray-300 dark:hover:bg-gray-700';

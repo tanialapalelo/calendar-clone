@@ -1,108 +1,71 @@
 'use client';
 
 import { ChevronDownIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { viewOptions } from '@/constants';
+import { menuItem, menuPanel, useMenu } from '@/lib/hooks/useMenu';
 
-type Props = {
-  view: CalendarView;
-  onChange: (v: CalendarView) => void;
+/** The same letters as the shortcuts of the page (see SHORTCUTS). */
+const LETTERS: Record<CalendarView, string> = {
+  day: 'd',
+  week: 'w',
+  month: 'm',
+  year: 'y',
+  schedule: 'a',
+  '4day': 'x',
 };
 
-const KEY_TO_VIEW: Record<string, CalendarView> = {
-  d: 'day',
-  w: 'week',
-  m: 'month',
-  y: 'year',
-};
-
-/**
- * Google-Calendar style view picker as a dropdown.
- * Shows the currently selected view as the button label.
- *
- * Keyboard shortcuts (when menu is OPEN):
- *   d → Day, w → Week, m → Month, y → Year
- *
- * Closes on outside click + Escape, deferred listener attach so the
- * opening click doesn't immediately close the menu.
- */
-export function ViewSwitcher({ view, onChange }: Props) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  const activeLabel = viewOptions.find((o) => o.value === view)?.label ?? 'Week';
+export function ViewSwitcher(props: { view: CalendarView; onChange: (v: CalendarView) => void }) {
+  const { view, onChange } = props;
+  const { open, setOpen, ref } = useMenu();
+  const active = viewOptions.find((o) => o.value === view)?.label ?? 'Month';
 
   useEffect(() => {
     if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const picked = viewOptions.find((o) => LETTERS[o.value as CalendarView] === e.key);
+      if (!picked) return;
+      onChange(picked.value as CalendarView);
+      setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        return;
-      }
-      const v = KEY_TO_VIEW[e.key.toLowerCase()];
-      if (v) {
-        onChange(v);
-        setOpen(false);
-      }
-    };
-    const t = setTimeout(() => document.addEventListener('mousedown', onClick), 0);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      clearTimeout(t);
-      document.removeEventListener('mousedown', onClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open, onChange]);
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onChange, setOpen]);
 
   return (
-    <div ref={ref} className="relative inline-block">
+    <div ref={ref} className="relative">
       <button
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`View: ${activeLabel}`}
+        aria-label={`View: ${active}`}
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1 rounded-full border border-[var(--gcal-border,#dadce0)] px-2 py-1 text-xs font-medium text-[var(--gcal-text,#3c4043)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] sm:text-sm dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+        className="flex h-9 items-center gap-1 rounded-full border border-[var(--gcal-border)] px-3 text-sm font-medium hover:bg-[var(--gcal-bg-hover)]"
       >
-        <span>{activeLabel}</span>
-        <ChevronDownIcon size={16} className="text-gray-500" />
+        <span>{active}</span>
+        <ChevronDownIcon size={16} aria-hidden="true" />
       </button>
-
       {open && (
-        <div
-          role="menu"
-          className="absolute top-full right-0 z-40 mt-2 w-44 overflow-hidden rounded-xl border border-[var(--gcal-border,#dadce0)] bg-white py-1 shadow-xl dark:border-gray-700 dark:bg-gray-800"
-        >
-          {viewOptions.map((option) => {
-            const active = view === option.value;
-            const shortcutKey = option.value.charAt(0).toUpperCase();
-            return (
-              <button
-                key={option.value}
-                role="menuitemradio"
-                aria-checked={active}
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onChange(option.value as CalendarView);
-                }}
-                className={[
-                  'flex w-full items-center justify-between px-4 py-2 text-left text-sm',
-                  active
-                    ? 'bg-[var(--gcal-bg-hover,#f1f3f4)] font-medium text-[#1a73e8] dark:bg-gray-700'
-                    : 'text-[var(--gcal-text,#3c4043)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] dark:text-gray-200 dark:hover:bg-gray-700',
-                ].join(' ')}
-              >
-                <span>{option.label}</span>
-                <kbd className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] text-gray-500 dark:bg-gray-700 dark:text-gray-400">
-                  {shortcutKey}
-                </kbd>
-              </button>
-            );
-          })}
+        <div role="menu" className={`${menuPanel} top-full right-0 mt-1 w-44`}>
+          {viewOptions.map((o) => (
+            <button
+              key={o.value}
+              role="menuitemradio"
+              aria-checked={view === o.value}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onChange(o.value as CalendarView);
+              }}
+              className={`${menuItem} justify-between ${view === o.value ? 'font-medium text-[#0B57D0] dark:text-blue-300' : ''}`}
+            >
+              <span>{o.label}</span>
+              <kbd className="font-mono text-xs text-[var(--gcal-text-muted)]">
+                {LETTERS[o.value as CalendarView].toUpperCase()}
+              </kbd>
+            </button>
+          ))}
         </div>
       )}
     </div>

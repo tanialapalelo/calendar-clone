@@ -1,163 +1,79 @@
 'use client';
 
-import { MenuIcon, XIcon } from 'lucide-react';
+import { XIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { EventForm } from '@/components/calendar/events/forms/EventForm';
 import { TaskForm } from '@/components/calendar/events/forms/TaskForm';
-import { AppointmentForm } from '@/components/calendar/events/forms/AppointmentForm';
 import { modeOptions } from '@/constants';
 import { useModalA11y } from '@/lib/hooks/useModalA11y';
-import type { ApiCalendar } from '@/lib/calendars/useCalendarsApi';
+import type { CreateSlot } from '@/types/create-slot';
 
-type Kind = 'event' | 'task' | 'appointment';
+type Kind = 'event' | 'task';
 
-type Props = {
-  open: boolean;
-  initialDate: Date;
+/** The quick "create" dialog. Rendered only while it is open. */
+export function CreateEventModal(props: {
+  slot: CreateSlot;
   initialKind?: Kind;
-  calendars?: ApiCalendar[];
   onClose: () => void;
-  onCreate: (event: CalendarEvent) => Promise<boolean> | void | boolean;
-};
-
-export function CreateEventModal({
-  open,
-  initialDate,
-  initialKind = 'event',
-  calendars,
-  onClose,
-  onCreate,
-}: Props) {
+  /** Resolves to true when the event was saved; the dialog stays open otherwise. */
+  onCreate: (event: CalendarEvent) => Promise<boolean>;
+}) {
+  const { slot, initialKind = 'event', onClose, onCreate } = props;
   const [mode, setMode] = useState<Kind>(initialKind);
-  const [prevOpen, setPrevOpen] = useState(open);
   const containerRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: true, onClose, containerRef });
 
-  // Reset tab when reopened (compute during render — no effect needed)
-  if (open && !prevOpen) {
-    setPrevOpen(true);
-    setMode(initialKind);
-  } else if (!open && prevOpen) {
-    setPrevOpen(false);
-  }
-
-  // Focus trap + scroll lock + Esc to close + return focus
-  useModalA11y({ open, onClose, containerRef });
-
-  if (!open) return null;
-
-  // Helper to call onCreate and close modal only on success
-  const createAndMaybeClose = async (ev: CalendarEvent) => {
-    try {
-      const res = await onCreate(ev as CalendarEvent);
-      // If parent returns a boolean, close only on truthy success
-      if (res === undefined || res === null) {
-        // Parent didn't return a status — assume it handled closing/toast itself
-        return;
-      }
-      if (typeof res === 'boolean') {
-        if (res) onClose();
-      }
-    } catch {
-      // swallow — parent will show toast
-      return;
-    }
+  const create = async (ev: CalendarEvent) => {
+    if (await onCreate(ev)) onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex w-full items-center justify-center bg-black/40 p-2 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-event-modal-title"
-      onClick={(e) => {
-        // Click backdrop closes; clicks inside the panel must not bubble here
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         ref={containerRef}
-        className="max-h-full w-full max-w-md overflow-y-auto rounded-lg bg-[var(--gcal-bg-app,#F0F4F9)] shadow-lg dark:bg-gray-800"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Create ${mode}`}
+        className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-[var(--bg-surface)] text-[var(--gcal-text)] shadow-2xl sm:max-w-lg sm:rounded-2xl"
       >
-        <h2 id="create-event-modal-title" className="sr-only">
-          Create {mode}
-        </h2>
-
-        {/* Header — tab switcher */}
-        <div className="flex items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            <MenuIcon
-              size={16}
-              className="text-[var(--gcal-text-muted,#70757a)] dark:text-gray-400"
-              aria-hidden="true"
-            />
-            <div
-              role="tablist"
-              aria-label="Create kind"
-              className="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-gray-700"
-            >
-              {modeOptions.map((option) => {
-                const active = mode === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    role="tab"
-                    aria-selected={active}
-                    type="button"
-                    className={[
-                      'min-h-[36px] rounded-md px-3 py-1 text-sm font-medium transition-colors',
-                      active
-                        ? 'bg-white text-[var(--gcal-text,#3c4043)] shadow-sm dark:bg-gray-800 dark:text-gray-100'
-                        : 'text-[var(--gcal-text-muted,#70757a)] hover:text-[var(--gcal-text,#3c4043)] dark:text-gray-300 dark:hover:text-gray-100',
-                    ].join(' ')}
-                    onClick={() => setMode(option.value as Kind)}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
+        <div className="flex items-center justify-between px-5 pt-3 pb-1">
+          <div role="tablist" aria-label="Create kind" className="flex gap-1">
+            {modeOptions.map((o) => (
+              <button
+                key={o.value}
+                role="tab"
+                aria-selected={mode === o.value}
+                type="button"
+                onClick={() => setMode(o.value as Kind)}
+                className={`rounded-full px-4 py-2 text-sm font-medium ${
+                  mode === o.value
+                    ? 'bg-blue-100 text-[#0842a0] dark:bg-blue-900 dark:text-blue-100'
+                    : 'hover:bg-[var(--gcal-bg-hover)]'
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
           </div>
-
           <button
             type="button"
             aria-label="Close"
-            className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--gcal-text-muted,#70757a)] hover:bg-gray-300 dark:text-gray-300 dark:hover:bg-gray-700"
             onClick={onClose}
+            className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--gcal-bg-hover)]"
           >
-            <XIcon size={16} aria-hidden="true" />
+            <XIcon size={18} aria-hidden="true" />
           </button>
         </div>
-
-        {/* Body — re-mount on (mode, date) so child form state resets cleanly */}
-        {mode === 'event' && (
-          <EventForm
-            key={`event-${initialDate.toISOString()}`}
-            initialDate={initialDate}
-            calendars={calendars}
-            onClose={onClose}
-            onCreate={createAndMaybeClose}
-          />
-        )}
-        {mode === 'task' && (
-          <TaskForm
-            key={`task-${initialDate.toISOString()}`}
-            initialDate={initialDate}
-            onClose={onClose}
-            onCreate={(ev) => {
-              void createAndMaybeClose(ev);
-            }}
-          />
-        )}
-        {mode === 'appointment' && (
-          <AppointmentForm
-            key={`appointment-${initialDate.toISOString()}`}
-            initialDate={initialDate}
-            onClose={onClose}
-            onCreate={(ev) => {
-              void createAndMaybeClose(ev);
-            }}
-          />
+        {mode === 'event' ? (
+          <EventForm slot={slot} onClose={onClose} onCreate={create} />
+        ) : (
+          <TaskForm slot={slot} onClose={onClose} onCreate={create} />
         )}
       </div>
     </div>

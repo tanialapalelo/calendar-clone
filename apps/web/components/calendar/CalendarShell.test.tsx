@@ -11,6 +11,7 @@ vi.mock('./Sidebar', () => ({ Sidebar: () => <button>sidebar control</button> })
 vi.mock('./CreateMenu', () => ({ CreateMenu: () => <button>Create</button> }));
 vi.mock('./views/DayView', () => ({ DayView: () => null }));
 vi.mock('./views/MonthView', () => ({ MonthView: () => null }));
+vi.mock('./views/ScheduleView', () => ({ ScheduleView: () => null }));
 vi.mock('./views/WeekView', () => ({ WeekView: () => null }));
 vi.mock('./views/YearView', () => ({ YearView: () => null }));
 
@@ -21,14 +22,6 @@ const props = {
   view: 'month' as const,
   date: new Date(2026, 11, 19),
   events: [],
-  calendars: [],
-  visibleCalendarIds: new Set<string>(),
-  onToggleCalendar: noop,
-  onCreateCalendar: vi.fn(async () => {}),
-  onUpdateCalendar: vi.fn(async () => {}),
-  onDeleteCalendar: vi.fn(async () => {}),
-  onChangeView: noop,
-  onChangeDate: noop,
   onNavigate: noop,
   onCreateEvent: noop,
   onOpenEvent: noop,

@@ -6,6 +6,16 @@ import { useRouter } from 'next/navigation';
 import { LogOutIcon, Trash2Icon, UserIcon } from 'lucide-react';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { API_URL, apiFetch } from '@/lib/api/client';
+import { resetCalendars } from '@/lib/calendars/useCalendarsApi';
+import { resetSettings } from '@/lib/settings/useSettings';
+
+/** Nothing of this person stays in the browser for the next one. */
+function forget() {
+  resetCalendars();
+  resetSettings();
+  localStorage.removeItem('calclone:hidden-calendars');
+  localStorage.removeItem('calclone:shown-reminders');
+}
 
 export function UserMenu() {
   const state = useCurrentUser();
@@ -56,6 +66,7 @@ export function UserMenu() {
 
   async function signOut() {
     await fetch(`${API_URL}/v1/auth/logout`, { method: 'POST', credentials: 'include' });
+    forget();
     router.replace('/login');
     router.refresh();
   }
@@ -68,6 +79,7 @@ export function UserMenu() {
         method: 'DELETE',
         body: JSON.stringify({ confirm: 'DELETE' }),
       });
+      forget();
       router.replace('/login?deleted=1');
       router.refresh();
     } catch {
@@ -80,7 +92,7 @@ export function UserMenu() {
     <div className="relative" ref={ref}>
       <button
         type="button"
-        className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0B57D0] text-xs font-semibold text-white hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0] focus-visible:ring-offset-2 sm:h-8 sm:w-8 sm:text-sm"
+        className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0B57D0] text-xs font-semibold text-white hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0] focus-visible:ring-offset-2"
         onClick={() => setOpen((v) => !v)}
         aria-label="Account menu"
         aria-expanded={open}
@@ -90,7 +102,7 @@ export function UserMenu() {
       </button>
 
       {open && (
-        <div className="absolute top-10 right-0 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-gray-200 bg-white py-2 shadow-xl sm:w-64 dark:bg-gray-700">
+        <div className="absolute top-10 right-0 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-gray-200 bg-white py-2 shadow-xl sm:w-72 dark:border-gray-700 dark:bg-gray-800">
           {/* User info */}
           <div className="flex items-center gap-3 px-4 py-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0B57D0] text-sm font-semibold text-white">
@@ -106,7 +118,7 @@ export function UserMenu() {
             </div>
           </div>
 
-          <div className="my-1 border-t border-gray-100" />
+          <div className="my-1 border-t border-gray-100 dark:border-gray-700" />
 
           <button
             type="button"
@@ -122,7 +134,7 @@ export function UserMenu() {
             Privacy
           </Link>
 
-          <div className="my-1 border-t border-gray-100" />
+          <div className="my-1 border-t border-gray-100 dark:border-gray-700" />
 
           {!confirming ? (
             <button
@@ -145,7 +157,7 @@ export function UserMenu() {
                 onChange={(e) => setTyped(e.target.value)}
                 aria-label="Type DELETE to confirm"
                 autoComplete="off"
-                className="mb-2 w-full rounded border border-gray-300 px-2 py-1 text-sm text-gray-900"
+                className="mb-2 w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900"
               />
               {deleteError && (
                 <p role="alert" className="mb-2 text-xs text-red-600">

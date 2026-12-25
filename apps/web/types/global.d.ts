@@ -1,4 +1,4 @@
-type CalendarView = 'year' | 'month' | 'week' | 'day';
+type CalendarView = 'year' | 'month' | 'week' | 'day' | '4day' | 'schedule';
 
 type CalendarEvent = {
   id: string;
@@ -10,7 +10,21 @@ type CalendarEvent = {
   startDate?: string;
   endDate?: string;
   isTask?: boolean;
+  /** Tasks only: when it was ticked off. */
+  completedAt?: string | null;
+  /** Set when the event came in through a booking page. */
   isAppointment?: boolean;
+  /** What the signed-in person is to this event. Missing on one not saved yet. */
+  access?: 'owner' | 'manager' | 'writer' | 'reader' | 'freeBusy' | 'guest';
+  canEdit?: boolean;
+  canInvite?: boolean;
+  canSeeGuests?: boolean;
+  organizer?: { email: string; name: string | null } | null;
+  /** The colour picked for this event; null follows its calendar. `color` is what to draw. */
+  ownColor?: string | null;
+  /** Import only: the id in the file, and the dates left out of the series. */
+  icalUid?: string;
+  exdates?: string[];
   // guests can be an array of strings/objects OR an arbitrary metadata object
   guests?: unknown;
   location?: string;
@@ -26,7 +40,8 @@ type CalendarEvent = {
   isRecurringInstance?: boolean;
   attendees?: { email: string; name?: string | null; rsvp: string; permissions?: unknown }[];
   userRsvp?: string;
-  meetingUrl?: string;
+  /** Null removes the meeting an event has. */
+  meetingUrl?: string | null;
   meetingProvider?: string;
   meetingData?: unknown;
   addMeeting?: boolean;

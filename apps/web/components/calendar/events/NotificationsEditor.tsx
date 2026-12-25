@@ -1,100 +1,91 @@
 'use client';
 
-import { useCallback } from 'react';
+import { XIcon } from 'lucide-react';
+import { notificationOption, unitOfTimeOptions } from '@/constants';
+import { inputClass } from './fields/WhenFields';
+
+/** The longest reminder the API keeps: four weeks. */
+const MAX_AMOUNT = { minutes: 40320, hours: 672, days: 28, weeks: 4 };
+const MAX_REMINDERS = 10;
 
 export default function NotificationsEditor(props: {
   value?: NotificationItem[];
   onChange: (next: NotificationItem[]) => void;
 }) {
   const { value = [], onChange } = props;
-
-  const addDefault = useCallback(() => {
-    const id =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : String(Date.now());
-    onChange([...value, { id, method: 'email', amount: 30, unit: 'minutes', anchor: 'start' }]);
-  }, [value, onChange]);
-
-  const update = useCallback(
-    (id: string, patch: Partial<NotificationItem>) => {
-      onChange(value.map((n) => (n.id === id ? { ...n, ...patch } : n)));
-    },
-    [value, onChange],
-  );
-
-  const remove = useCallback(
-    (id: string) => {
-      onChange(value.filter((n) => n.id !== id));
-    },
-    [value, onChange],
-  );
+  const update = (id: string, patch: Partial<NotificationItem>) =>
+    onChange(
+      value.map((n) => {
+        if (n.id !== id) return n;
+        const next = { ...n, ...patch };
+        return { ...next, amount: Math.min(Math.max(next.amount, 0), MAX_AMOUNT[next.unit]) };
+      }),
+    );
 
   return (
-    <div>
+    <div className="space-y-2">
       {value.map((n) => (
-        <div key={n.id} className="mb-2 flex flex-wrap items-center gap-2">
+        <div key={n.id} className="flex flex-wrap items-center gap-2">
           <select
-            value={n.method}
             aria-label="Reminder type"
-            onChange={(e) => update(n.id, { method: e.target.value as NotificationItem['method'] })}
-            className="rounded-md bg-gray-100 p-2 text-sm"
+            className={inputClass}
+            value={n.method}
+            onChange={(e) => update(n.id, { method: e.target.value })}
           >
-            <option value="email">Email</option>
-            {/* Only email reminders are sent. A popup one can still exist on an
-                older event, so show it as what it is rather than as a blank. */}
-            {n.method !== 'email' && <option value={n.method}>Popup (not delivered)</option>}
+            {notificationOption.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
           </select>
-
           <input
             type="number"
-            min={1}
-            value={n.amount}
             aria-label="Reminder amount"
-            onChange={(e) => update(n.id, { amount: Number(e.target.value) })}
-            className="w-16 rounded border px-2 py-1 text-sm"
+            min={0}
+            max={MAX_AMOUNT[n.unit]}
+            className={`${inputClass} w-20`}
+            value={n.amount}
+            onChange={(e) => update(n.id, { amount: Math.floor(Number(e.target.value)) || 0 })}
           />
-
           <select
-            value={n.unit}
             aria-label="Reminder unit"
+            className={inputClass}
+            value={n.unit}
             onChange={(e) => update(n.id, { unit: e.target.value as NotificationItem['unit'] })}
-            className="rounded-md bg-gray-100 p-2 text-sm"
           >
-            <option value="minutes">minutes</option>
-            <option value="hours">hours</option>
-            <option value="days">days</option>
-            <option value="weeks">weeks</option>
+            {unitOfTimeOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label.toLowerCase()}
+              </option>
+            ))}
           </select>
-
-          <select
-            value={n.anchor ?? 'start'}
-            onChange={(e) => update(n.id, { anchor: e.target.value as NotificationItem['anchor'] })}
-            className="rounded-md bg-gray-100 p-2 text-sm"
-            title="Anchor"
-            aria-label="Reminder relative to"
-          >
-            <option value="start">before start</option>
-            <option value="end">before end</option>
-          </select>
-
+          <span className="text-sm text-[var(--gcal-text-muted)]">
+            {n.anchor === 'end' ? 'before the end' : 'before'}
+          </span>
           <button
-            onClick={() => remove(n.id)}
-            className="rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100"
+            type="button"
             aria-label="Remove notification"
+            onClick={() => onChange(value.filter((x) => x.id !== n.id))}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--gcal-text-muted)] hover:bg-[var(--gcal-bg-hover)]"
           >
-            ✕
+            <XIcon size={16} aria-hidden="true" />
           </button>
         </div>
       ))}
-
-      <button
-        type="button"
-        onClick={addDefault}
-        className="mt-1 rounded text-sm text-[#0B57D0] hover:underline"
-      >
-        Add notification
-      </button>
+      {value.length < MAX_REMINDERS && (
+        <button
+          type="button"
+          onClick={() =>
+            onChange([
+              ...value,
+              { id: crypto.randomUUID(), method: 'notification', amount: 30, unit: 'minutes' },
+            ])
+          }
+          className="py-1.5 text-sm font-medium text-[#0B57D0] hover:underline dark:text-blue-300"
+        >
+          Add notification
+        </button>
+      )}
     </div>
   );
 }

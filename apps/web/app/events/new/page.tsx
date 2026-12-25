@@ -4,7 +4,7 @@ import { EventPageShell } from '@/components/calendar/events/EventPageShell';
 
 export default function NewEventPage() {
   return (
-    <EventPageShell title="New event">
+    <EventPageShell>
       <Suspense fallback={null}>
         <NewEventClient />
       </Suspense>

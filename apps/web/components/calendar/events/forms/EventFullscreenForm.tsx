@@ -1,64 +1,51 @@
 'use client';
 
-import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
-import type { EventDraft } from '@/lib/events/draft';
-import { addDays, format, isValid, parseISO, subDays } from 'date-fns';
-import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { startOfDayDefaultHour, toLocalDateTimeInputValue } from '@/lib/date';
+import { addHours, isSameDay, parseISO, startOfHour } from 'date-fns';
 import {
+  AlignLeftIcon,
   BellIcon,
-  BoldIcon,
   BriefcaseBusinessIcon,
   CalendarIcon,
-  ItalicIcon,
-  Loader2Icon,
   MapPinIcon,
-  NotebookPenIcon,
-  UnderlineIcon,
-  UsersIcon,
   VideoIcon,
   XIcon,
 } from 'lucide-react';
-import {
-  eventFormOption,
-  eventVisibilityOptions,
-  notificationOption,
-  statusOptions,
-  unitOfTimeOptions,
-} from '@/constants';
-import LocationAutocomplete, {
-  PlaceSuggestion,
-} from '@/components/calendar/events/LocationAutoComplete';
-import RecurrencePicker from '@/components/calendar/events/RecurrencePicker';
+import { useState } from 'react';
+
 import ColorPicker from '@/components/calendar/events/ColorPicker';
-import { GuestInput } from '@/lib/api/events';
-import { useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
-import { allDayEndsBeforeStart } from '@/lib/events/all-day';
+import { CalendarSelect } from '@/components/calendar/events/fields/CalendarSelect';
+import { DescriptionEditor } from '@/components/calendar/events/fields/DescriptionEditor';
+import { FindTime } from '@/components/calendar/events/fields/FindTime';
+import {
+  addGuests,
+  DEFAULT_PERMISSIONS,
+  type Guest,
+  GUEST_PERMISSIONS,
+  GuestsField,
+  parseEmails,
+} from '@/components/calendar/events/fields/GuestsField';
+import { inputClass, WhenFields } from '@/components/calendar/events/fields/WhenFields';
+import LocationAutocomplete from '@/components/calendar/events/LocationAutoComplete';
+import NotificationsEditor from '@/components/calendar/events/NotificationsEditor';
+import RecurrencePicker from '@/components/calendar/events/RecurrencePicker';
+import { primaryButton } from '@/components/ui/Dialog';
+import { eventFormOption, eventVisibilityOptions, statusOptions } from '@/constants';
+import { useCurrentUser } from '@/lib/auth/useCurrentUser';
+import { getCalendarColor, useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
+import type { EventDraft } from '@/lib/events/draft';
+import { MAX_TITLE_LENGTH, NO_TITLE, titleForSave } from '@/lib/events/title';
+import {
+  browserZone,
+  type When,
+  whenError,
+  whenFields,
+  whenFromEvent,
+  whenFromSlot,
+} from '@/lib/events/when';
+import { isTimeZone } from '@/lib/events/zoned-time';
+import { useSettings } from '@/lib/settings/useSettings';
 
-type GuestEntry = string | { email: string; permissions?: string[] };
-
-function ensureDateTimeInputValueFrom(value: string, preferHour = 9) {
-  try {
-    const d = parseISO(value);
-    if (d.getHours() === 0 && d.getMinutes() === 0) {
-      d.setHours(preferHour, 0, 0, 0);
-    }
-    return toLocalDateTimeInputValue(d);
-  } catch {
-    return value;
-  }
-}
-
-function dateOnlyToInputValue(dateOnly: string) {
-  return `${dateOnly}T00:00`;
-}
-
-function displayEndDateFromExclusive(endDateExclusive: string) {
-  const d = parseISO(`${endDateExclusive}T00:00:00`);
-  if (!isValid(d)) return endDateExclusive;
-  const prev = subDays(d, 1);
-  return format(prev, 'yyyy-MM-dd');
-}
+type Meeting = 'none' | 'jitsi' | 'custom';
 
 type Props = {
   event?: CalendarEvent;
@@ -66,1054 +53,410 @@ type Props = {
   onClose: () => void;
   onCreate?: (event: CalendarEvent) => void | Promise<unknown>;
   onSave?: (event: CalendarEvent) => void | Promise<unknown>;
-  onDelete?: (id: string) => void | Promise<unknown>;
+  onDelete?: () => void;
   /** A half-filled event carried over from the compact dialog (new events only). */
   draft?: EventDraft | null;
 };
 
-export function EventFullscreenForm({
-  event,
-  initialDate,
-  onClose,
-  onCreate,
-  onSave,
-  onDelete,
-  draft,
-}: Props) {
-  const initialValues = useMemo(() => {
-    if (event) {
-      const startDateOnly = event.startDate ?? undefined;
-      const endDateOnly = event.endDate ?? undefined;
-      const allDayStart = startDateOnly ? dateOnlyToInputValue(startDateOnly) : undefined;
-      const allDayEnd = endDateOnly
-        ? dateOnlyToInputValue(displayEndDateFromExclusive(endDateOnly))
-        : undefined;
-
-      const fallbackStart = toLocalDateTimeInputValue(parseISO(event.start));
-      const fallbackEnd = toLocalDateTimeInputValue(parseISO(event.end));
-
-      let locationText = '';
-      let locationPlaceValue: PlaceSuggestion | null = null;
-
-      try {
-        const parsed = typeof event.location === 'string' ? JSON.parse(event.location) : null;
-        if (parsed && parsed.display_name) {
-          locationText = parsed.display_name ?? '';
-          locationPlaceValue = parsed;
-        }
-      } catch {
-        // fall back to plain string below
-      }
-
-      if (!locationText) locationText = event.location ?? '';
-
-      // Normalize guests: prefer attendees -> guests array -> invitation meta
-      const normalizedGuests: GuestInput[] = (() => {
-        const apiEv = event as
-          | {
-              attendees?: Array<{ email?: string; permissions?: unknown } | null> | null;
-              guests?: unknown;
-            }
-          | undefined;
-
-        if (!apiEv) return [] as GuestInput[];
-
-        if (Array.isArray(apiEv.attendees) && apiEv.attendees.length > 0) {
-          return apiEv.attendees
-            .map((a) =>
-              a && typeof a.email === 'string'
-                ? {
-                    email: String(a.email),
-                    permissions: Array.isArray(a.permissions)
-                      ? (a.permissions as unknown[]).map(String)
-                      : undefined,
-                  }
-                : undefined,
-            )
-            .filter(Boolean) as GuestInput[];
-        }
-
-        if (Array.isArray(apiEv.guests) && apiEv.guests.length > 0) {
-          return apiEv.guests.map((g) => {
-            if (typeof g === 'string') return g;
-            if (g && typeof g === 'object' && 'email' in (g as Record<string, unknown>)) {
-              const gg = g as { email?: unknown; permissions?: unknown };
-              return {
-                email: String(gg.email),
-                permissions: Array.isArray(gg.permissions)
-                  ? (gg.permissions as unknown[]).map(String)
-                  : undefined,
-              };
-            }
-            return String(g);
-          });
-        }
-
-        if (apiEv.guests && typeof apiEv.guests === 'object' && !Array.isArray(apiEv.guests)) {
-          const meta = apiEv.guests as Record<string, unknown>;
-          if (typeof meta.invitedEmail === 'string') {
-            return [
-              {
-                email: meta.invitedEmail as string,
-                permissions: Array.isArray(meta.permissions)
-                  ? (meta.permissions as unknown[]).map(String)
-                  : undefined,
-              },
-            ];
-          }
-        }
-
-        return [] as GuestInput[];
-      })();
-
-      return {
-        title: event.title ?? '',
-        calendarId: event.calendarId ?? '',
-        start: event.allDay ? (allDayStart ?? fallbackStart) : fallbackStart,
-        end: event.allDay ? (allDayEnd ?? fallbackEnd) : fallbackEnd,
-        allDay: event.allDay,
-        showTime: !event.allDay,
-        // guests may be strings or objects
-        guests: normalizedGuests,
-        guestInput: '',
-        guestError: null as string | null,
-        location: locationText,
-        locationPlace: locationPlaceValue,
-        notifications: event.notifications ?? [],
-        description: event.description ?? '',
-        busy: event.busyStatus ?? 'busy',
-        visibility: event.visibility ?? 'default',
-        recurrence: { rrule: event.recurrence ?? null } as RecurrenceValue,
-        color: event.color ?? '#0B57D0',
-        // If the event already has a meeting URL, default the "addMeeting" flag
-        addMeeting: !!(event as { meetingUrl?: unknown } | undefined)?.meetingUrl,
-        // expose existing meeting provider/url when editing
-        meetingProvider:
-          ((event as { meetingProvider?: unknown } | undefined)?.meetingProvider as
-            string | undefined) ?? undefined,
-        meetingUrl:
-          ((event as { meetingUrl?: unknown } | undefined)?.meetingUrl as string | undefined) ?? '',
-      };
-    }
-
-    const s = startOfDayDefaultHour(new Date(initialDate));
-    const e = startOfDayDefaultHour(new Date(initialDate));
-
-    const fromDraft = draft
-      ? {
-          title: draft.title,
-          // The form keeps all-day values as a date at midnight.
-          start: draft.start.length === 10 ? `${draft.start}T00:00` : draft.start,
-          end: draft.end.length === 10 ? `${draft.end}T00:00` : draft.end,
-          allDay: draft.allDay,
-          showTime: !draft.allDay,
-          guests: draft.guests as GuestEntry[],
-          location: draft.location,
-          calendarId: draft.calendarId,
-        }
-      : null;
-
+function initialWhen({ event, draft, initialDate }: Props, minutes: number): When {
+  // An event is edited on the clock it was made on, so "every Monday 9:00 in
+  // New York" stays that when it is opened from Jakarta.
+  if (event)
+    return whenFromEvent(event, isTimeZone(event.timeZone) ? event.timeZone : browserZone());
+  if (draft) {
+    const full = (v: string) => (v.length === 10 ? `${v}T00:00` : v);
     return {
-      title: '',
-      start: toLocalDateTimeInputValue(s),
-      end: toLocalDateTimeInputValue(e),
-      allDay: true,
-      showTime: false,
-      guests: [] as GuestEntry[],
-      guestInput: '',
-      guestError: null as string | null,
-      location: '',
-      locationPlace: null as PlaceSuggestion | null,
-      // No default reminder. The one that used to be added here was a popup,
-      // which is never shown; email reminders are added on purpose.
-      notifications: [] as NotificationItem[],
-      description: '',
-      busy: 'busy' as 'busy' | 'free',
-      visibility: 'default' as 'default' | 'public' | 'private',
-      recurrence: { rrule: null } as RecurrenceValue,
-      color: '#0B57D0',
-      addMeeting: false,
-      meetingProvider: undefined,
-      meetingUrl: '',
-      ...fromDraft,
+      start: full(draft.start),
+      end: full(draft.end),
+      allDay: draft.allDay,
+      timeZone: browserZone(),
     };
-  }, [event, initialDate, draft]);
+  }
+  const now = new Date();
+  const nextHour = addHours(startOfHour(now), 1);
+  const start = new Date(initialDate);
+  // The next full hour today, the morning on another day.
+  if (isSameDay(start, now) && isSameDay(nextHour, now)) start.setTime(nextHour.getTime());
+  else start.setHours(9, 0, 0, 0);
+  return whenFromSlot({ start }, minutes);
+}
+
+/** Older events can have a whole search result stored as their location. */
+function locationText(value: string | undefined): string {
+  try {
+    const parsed: unknown = JSON.parse(value ?? '');
+    if (parsed && typeof parsed === 'object' && 'display_name' in parsed)
+      return String(parsed.display_name);
+  } catch {
+    // plain text
+  }
+  return value ?? '';
+}
+
+export function EventFullscreenForm(props: Props) {
+  const { event, draft, onClose, onCreate, onSave, onDelete } = props;
+  const { settings } = useSettings();
   const { calendars } = useCalendarsApi();
-  const [saving, setSaving] = useState(false);
-  const defaultCalendarSet = useRef(false);
-  const [title, setTitle] = useState(initialValues.title);
-  const [start, setStart] = useState(initialValues.start);
-  const [end, setEnd] = useState(initialValues.end);
-  const [allDay, setAllDay] = useState(initialValues.allDay);
-  const [calendarId, setCalendarId] = useState<string>(initialValues.calendarId ?? '');
+  const user = useCurrentUser();
+  const isTask = event?.isTask ?? draft?.isTask ?? false;
+  // Reminders, colour and calendar are the owner's; other editors do not see them.
+  const own = !event?.access || event.access === 'owner';
 
-  // Default to first available calendar once calendars load (only if not already set)
-  useEffect(() => {
-    if (!defaultCalendarSet.current && !calendarId && calendars.length > 0) {
-      defaultCalendarSet.current = true;
-      setCalendarId(calendars[0].id);
-    }
-  }, [calendars, calendarId]);
-  // initialize addMeeting from the computed initialValues (handles edit case with meetingUrl)
-  const [addMeeting, setAddMeeting] = useState(initialValues.addMeeting);
-
-  // meeting details (provider / explicit URL)
-  const [meetingProvider, setMeetingProvider] = useState<string | undefined>(
-    (initialValues as { meetingProvider?: string | null }).meetingProvider ?? undefined,
+  const [title, setTitle] = useState(
+    event ? (event.title === NO_TITLE ? '' : event.title) : (draft?.title ?? ''),
   );
-  const [meetingUrl, setMeetingUrl] = useState<string>(
-    (initialValues as { meetingUrl?: string | null }).meetingUrl ?? '',
+  const [when, setWhen] = useState<When>(() => initialWhen(props, settings.defaultDuration));
+  const [recurrence, setRecurrence] = useState<RecurrenceValue>({
+    rrule: event?.recurrence ?? draft?.recurrence ?? null,
+  });
+  const [location, setLocation] = useState(() =>
+    locationText(event ? event.location : draft?.location),
   );
+  const [description, setDescription] = useState(event?.description ?? draft?.description ?? '');
+  const [calendarId, setCalendarId] = useState(event?.calendarId ?? draft?.calendarId ?? '');
+  const [color, setColor] = useState<string | null>(event?.ownColor ?? draft?.ownColor ?? null);
+  const [busyStatus, setBusyStatus] = useState(event?.busyStatus ?? 'busy');
+  const [visibility, setVisibility] = useState(event?.visibility ?? 'default');
+  // Null until changed: a new event follows the default reminders.
+  const [notifications, setNotifications] = useState<NotificationItem[] | null>(
+    event ? (event.notifications ?? []) : (draft?.notifications ?? null),
+  );
+  const reminders = notifications ?? (when.allDay ? [] : settings.defaultReminders);
 
-  const [guests, setGuests] = useState<GuestEntry[]>(initialValues.guests as GuestEntry[]);
-  const [guestInput, setGuestInput] = useState(initialValues.guestInput);
-  const [guestError, setGuestError] = useState<string | null>(initialValues.guestError);
+  const hadMeeting: Meeting = !event?.meetingUrl
+    ? 'none'
+    : event.meetingProvider === 'jitsi'
+      ? 'jitsi'
+      : 'custom';
+  const [meeting, setMeeting] = useState<Meeting>(draft?.addMeeting ? 'jitsi' : hadMeeting);
+  const [meetingUrl, setMeetingUrl] = useState(event?.meetingUrl ?? '');
 
-  const [location, setLocation] = useState(initialValues.location);
-  const [locationPlace, setLocationPlace] = useState<PlaceSuggestion | null>(
-    initialValues.locationPlace,
-  ); // optional full place
-
-  // Guest permissions (per-guest). Stored as array of permission keys.
-  const permissionOptions = [
-    { key: 'modify', label: 'Modify event', defaultChecked: false },
-    { key: 'invite', label: 'Invite others', defaultChecked: true },
-    { key: 'seeGuests', label: 'See guest list', defaultChecked: true },
-  ] as const;
-  // Setter is unused today because the guest-permissions UI is currently TODO.
-  // Only destructure the value to avoid an unused-variable warning from the linter.
-  const [guestPermissions] = useState<string[]>(() =>
-    permissionOptions.filter((p) => p.defaultChecked).map((p) => p.key),
+  const organizer = event?.organizer?.email;
+  const [guests, setGuests] = useState<Guest[]>(() => {
+    if (event)
+      return (event.attendees ?? [])
+        .filter((a) => a.email !== organizer)
+        .map((a) => ({
+          email: a.email,
+          name: a.name,
+          rsvp: a.rsvp,
+          permissions: Array.isArray(a.permissions) ? a.permissions.map(String) : undefined,
+        }));
+    return (draft?.guests ?? []).map((g) => (typeof g === 'string' ? { email: g } : g));
+  });
+  const [pendingGuest, setPendingGuest] = useState('');
+  const [permissions, setPermissions] = useState<string[]>(
+    () => guests.find((g) => g.permissions)?.permissions ?? DEFAULT_PERMISSIONS,
   );
 
   const [tab, setTab] = useState('detail');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>(
-    initialValues.notifications,
-  );
-
-  const [descriptionHtml, setDescriptionHtml] = useState(initialValues.description);
-  const descRef = useRef<HTMLDivElement | null>(null);
-  // live ref to avoid re-rendering on every keystroke (prevents caret/IME issues)
-  const descriptionHtmlRef = useRef<string>(String(initialValues.description ?? ''));
-  const isComposingRef = useRef(false);
-
-  // Toolbar active states
-  const [boldActive, setBoldActive] = useState(false);
-  const [italicActive, setItalicActive] = useState(false);
-  const [underlineActive, setUnderlineActive] = useState(false);
-
-  const isSelectionInsideEditor = () => {
-    const el = descRef.current;
-    if (!el) return false;
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return false;
-    const range = sel.getRangeAt(0);
-    return el.contains(range.startContainer) || el === range.startContainer;
-  };
-
-  const updateToolbarState = () => {
-    try {
-      if (!isSelectionInsideEditor()) {
-        setBoldActive(false);
-        setItalicActive(false);
-        setUnderlineActive(false);
-        return;
-      }
-
-      // Prefer queryCommandState where available (simple and widely supported) and
-      // fall back to DOM inspection for lists.
-      const q = (cmd: string) => {
-        try {
-          // Safely access queryCommandState with a typed cast (avoid `any`)
-          const docWithQuery = document as Document & {
-            queryCommandState?: (c: string) => boolean;
-          };
-          return Boolean(
-            typeof docWithQuery.queryCommandState === 'function' &&
-            docWithQuery.queryCommandState(cmd),
-          );
-        } catch {
-          return false;
-        }
-      };
-
-      setBoldActive(q('bold'));
-      setItalicActive(q('italic'));
-      setUnderlineActive(q('underline'));
-
-      // List detection: try queryCommandState if available (no-op here, toolbar doesn't show list state)
-    } catch {
-      // ignore
-    }
-  };
-
-  // Update toolbar state on selection changes and pointer/keyboard events
-  useEffect(() => {
-    document.addEventListener('selectionchange', updateToolbarState);
-    document.addEventListener('mouseup', updateToolbarState);
-    document.addEventListener('keyup', updateToolbarState);
-    // initial update
-    setTimeout(updateToolbarState, 0);
-    return () => {
-      document.removeEventListener('selectionchange', updateToolbarState);
-      document.removeEventListener('mouseup', updateToolbarState);
-      document.removeEventListener('keyup', updateToolbarState);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Initialize the editor's innerHTML once from initial values. Avoid updating innerHTML on every
-  // render because it resets the DOM and breaks IME / caret position while typing.
-  useEffect(() => {
-    const el = descRef.current;
-    const html = String(initialValues.description ?? '');
-    descriptionHtmlRef.current = html;
-    setDescriptionHtml(html);
-    if (!el) return;
-    if (el.innerHTML !== html) el.innerHTML = html;
-  }, [initialValues.description]);
-
-  // composition handlers to avoid applying formatting during IME composition
-  const onCompositionStart = () => {
-    isComposingRef.current = true;
-  };
-  const onCompositionEnd = () => {
-    isComposingRef.current = false;
-  };
-
-  // Ensure selection is inside the editor. If not, focus editor and put caret at end.
-  const ensureSelectionInEditor = () => {
-    if (isComposingRef.current) return;
-    const el = descRef.current;
-    if (!el) return;
-    // Always focus the editor - many execCommand operations require the editable to be focused
-    // but focusing itself does not change selection when selection is already inside.
-    el.focus();
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
-      if (el.contains(range.startContainer) || el === range.startContainer) return;
-    }
-    // move caret to end
-    try {
-      const r = document.createRange();
-      r.selectNodeContents(el);
-      r.collapse(false);
-      const s = window.getSelection();
-      s?.removeAllRanges();
-      s?.addRange(r);
-    } catch {
-      // ignore
-    }
-  };
-
-  // Local toolbar button component that preserves selection (preventDefault on mousedown)
-  function ToolbarButtonLocal({
-    children,
-    label,
-    onClick,
-    active,
-  }: {
-    children: React.ReactNode;
-    label?: string;
-    onClick: () => void;
-    active?: boolean;
-  }) {
-    const base = 'rounded p-1 text-xs';
-    const inactive = 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700';
-    const activeCls = 'bg-[#0B57D0] text-white rounded';
-    return (
-      <button
-        type="button"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          if (isComposingRef.current) return; // don't run while IME composing
-          ensureSelectionInEditor();
-          onClick();
-          // refresh toolbar state after command
-          setTimeout(updateToolbarState, 0);
-        }}
-        title={label}
-        aria-pressed={active ? 'true' : 'false'}
-        className={[base, active ? activeCls : inactive].join(' ')}
-      >
-        {children}
-      </button>
-    );
-  }
-
-  const [busy, setBusy] = useState<'busy' | 'free'>(initialValues.busy);
-  const [visibility, setVisibility] = useState<'default' | 'public' | 'private'>(
-    initialValues.visibility,
-  );
-  const [recurrence, setRecurrence] = useState<RecurrenceValue>(initialValues.recurrence);
-  const [color, setColor] = useState(initialValues.color);
-
-  const [submitError, setSubmitError] = useState<string | null>(null);
-
-  function isValidEmail(email: string) {
-    const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return re.test(email.trim());
-  }
-
-  const addGuest = () => {
-    const trimmed = guestInput.trim();
-    if (!trimmed) return;
-    if (!isValidEmail(trimmed)) {
-      setGuestError('Enter a valid email address (e.g. name@example.com)');
-      return;
-    }
-    setGuests((prev) => [...prev, trimmed]);
-    setGuestInput('');
-    setGuestError(null);
-  };
-
-  const onGuestInputKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addGuest();
-    }
-  };
-
-  const onToggleAllDayWhenShown = (checked: boolean) => {
-    setAllDay(checked);
-    if (checked) {
-      const s = startOfDayDefaultHour(parseISO(start));
-      const e = startOfDayDefaultHour(parseISO(start));
-      setStart(toLocalDateTimeInputValue(s));
-      setEnd(toLocalDateTimeInputValue(e));
-    } else {
-      setStart((prev) => ensureDateTimeInputValueFrom(prev, 9));
-      setEnd((prev) => ensureDateTimeInputValueFrom(prev, 10));
-    }
-  };
-
-  // Notifications handlers...
-  const addNotification = () => {
-    const id = crypto.randomUUID();
-    const defaultUnit: NotificationItem['unit'] = 'minutes';
-    const defaultMethod = notificationOption[0]?.value ?? 'email';
-    setNotifications((prev) => [
-      ...prev,
-      { id, method: defaultMethod, amount: 30, unit: defaultUnit },
-    ]);
-  };
-  const updateNotification = (id: string, updates: Partial<NotificationItem>) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, ...updates } : n)));
-  };
-  const removeNotification = (id: string) =>
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
-
-  const validateBeforeSubmit = () => {
-    const s = parseISO(start).getTime();
-    const e = parseISO(end).getTime();
-    if (allDay ? allDayEndsBeforeStart(start, end) : e <= s) {
-      setSubmitError(
-        allDay ? 'The last day cannot be before the first day' : 'End must be after start',
-      );
-      return false;
-    }
-    setSubmitError(null);
-    return true;
-  };
+  const selectedCalendar = calendars.findIndex((c) => c.id === calendarId);
+  const calendarIndex = selectedCalendar < 0 ? 0 : selectedCalendar;
+  const calendarColor = calendars[calendarIndex]
+    ? getCalendarColor(calendars[calendarIndex], calendarIndex)
+    : '#039BE5';
 
   const submit = async () => {
-    if (!validateBeforeSubmit()) return;
-    setSaving(true);
+    if (saving) return;
+    const { emails, bad } = parseEmails(pendingGuest);
+    const link = meetingUrl.trim();
+    const problem =
+      whenError(when) ??
+      (bad.length > 0 ? `"${bad[0]}" is not an email address` : null) ??
+      (meeting === 'custom' && !/^https?:\/\/\S+$/i.test(link)
+        ? 'Enter a meeting link that starts with https://'
+        : null);
+    setError(problem);
+    if (problem) return;
 
     const payload: CalendarEvent = {
-      id: crypto.randomUUID(),
-      calendarId: calendarId,
+      ...event,
+      id: event?.id ?? crypto.randomUUID(),
       title: titleForSave(title),
-      allDay,
-      // If guestPermissions selected, attach permissions per-guest; otherwise send simple strings
-      guests: guests.length
-        ? guestPermissions.length
-          ? guests.map((g) =>
-              typeof g === 'string'
-                ? { email: g, permissions: guestPermissions }
-                : { email: g.email, permissions: g.permissions ?? guestPermissions },
-            )
-          : guests.map((g) => (typeof g === 'string' ? g : g.email))
-        : undefined,
-      // Store a human-readable location string to keep behavior consistent with the compact EventForm
-      // and to avoid persisting JSON into `location` which ends up in emails.
-      location: locationPlace ? locationPlace.display_name : location || undefined,
-      notifications: notifications.length ? notifications : undefined,
-      recurrence: recurrence?.rrule ?? null,
-      // Prefer the live editor content if available (avoids race where ref/state not synced)
-      description:
-        (descRef.current?.innerHTML ?? descriptionHtmlRef.current ?? descriptionHtml) || undefined,
-      busyStatus: busy || undefined,
-      visibility: visibility || undefined,
-      color: color || '#0B57D0',
-      start: '',
-      end: '',
-      recurringEventId: event?.recurringEventId,
-      originalStartAt: event?.originalStartAt,
-      isRecurringInstance: event?.isRecurringInstance ?? false,
+      ...whenFields(when),
+      timeZone: when.timeZone,
+      recurrence: recurrence.rrule ?? null,
+      description,
+      isTask,
+      calendarId: calendarId || undefined,
+      color: event?.color ?? '',
+      ownColor: color,
+      notifications: own ? reminders : undefined,
+      busyStatus,
+      visibility,
+      location: location.trim(),
+      guests: isTask
+        ? undefined
+        : addGuests(guests, emails).map(({ email }) => ({ email, permissions })),
+      addMeeting: meeting === 'jitsi' && hadMeeting !== 'jitsi' ? true : undefined,
+      meetingProvider: meeting === 'none' ? undefined : meeting,
+      meetingUrl:
+        meeting === 'custom' ? link : meeting === 'none' && event?.meetingUrl ? null : undefined,
+      meetingData: undefined,
     };
 
-    if (allDay) {
-      const startDateStr = start.slice(0, 10); // "YYYY-MM-DD"
-      const endDateStrDisplay = end.slice(0, 10); // inclusive display date
-
-      // Build UTC-midnight instants for the date-only strings so toISOString() does
-      // not shift the day due to local timezones. Convert the inclusive display
-      // end date into an exclusive end (end + 1 day) to match server expectations.
-      const startParts = startDateStr.split('-').map((p) => Number(p));
-      const endParts = endDateStrDisplay.split('-').map((p) => Number(p));
-      const startDateUtc = new Date(
-        Date.UTC(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0),
-      );
-      const endDateUtc = addDays(
-        new Date(Date.UTC(endParts[0], endParts[1] - 1, endParts[2], 0, 0, 0, 0)),
-        1,
-      );
-
-      const endDateStr = `${endDateUtc.getUTCFullYear()}-${String(endDateUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(endDateUtc.getUTCDate()).padStart(2, '0')}`;
-
-      payload.startDate = startDateStr;
-      payload.endDate = endDateStr;
-
-      // Keep ISO instants for backward compatibility (optional)
-      payload.start = startDateUtc.toISOString();
-      payload.end = endDateUtc.toISOString();
-    } else {
-      const startObj = new Date(start);
-      const endObj = new Date(end);
-      payload.start = startObj.toISOString();
-      payload.end = endObj.toISOString();
-    }
-
-    // Include meeting request flag and optional meeting fields
-    payload.addMeeting = addMeeting || undefined;
-    payload.meetingProvider = meetingProvider ?? undefined;
-    payload.meetingUrl = meetingUrl || undefined;
-    // Preserve any existing meetingData when editing (readonly)
-    payload.meetingData =
-      (event as { meetingData?: unknown } | undefined)?.meetingData ?? undefined;
-
+    setSaving(true);
     try {
-      if (event) await onSave?.({ ...payload, id: event.id });
+      if (event) await onSave?.(payload);
       else await onCreate?.(payload);
-    } catch (err) {
-      console.error('[EventFullscreenForm] submit error', err);
-      setSubmitError('Failed to save event. Please try again.');
     } finally {
       setSaving(false);
     }
   };
 
-  const recurrencePickerStartDate = (() => {
-    try {
-      return parseISO(start);
-    } catch {
-      return undefined;
-    }
-  })();
-
-  // Lightweight alias for the raw API-backed event shape when present
-  const apiAny = event as
-    { meetingUrl?: string | null; meetingProvider?: string | null } | undefined;
+  const row = 'flex gap-4 py-3';
+  const icon = 'mt-2 shrink-0 text-[var(--gcal-text-muted)]';
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <div className="flex w-full items-center gap-2 px-4 py-3 sm:w-2/3 sm:gap-4 sm:px-6 dark:border-gray-700">
+    <form
+      noValidate
+      className="mx-auto w-full max-w-5xl text-[var(--gcal-text)]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="flex items-center gap-2 sm:gap-4">
         <button
           type="button"
           onClick={onClose}
-          className="shrink-0 rounded-full p-2 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700"
           aria-label="Close"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-[var(--gcal-bg-hover)]"
         >
-          <XIcon size={20} />
+          <XIcon size={20} aria-hidden="true" />
         </button>
-
         <input
-          className="min-w-0 flex-1 border-b bg-transparent text-xl text-gray-900 placeholder-gray-400 focus:border-[#0B57D0] focus:outline-none dark:text-gray-100"
+          type="text"
+          aria-label="Title"
+          className="min-w-0 flex-1 border-b border-[var(--gcal-border)] bg-transparent py-2 text-xl placeholder:text-[var(--gcal-text-muted)] focus:border-[#0B57D0] focus:outline-none sm:text-2xl"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           maxLength={MAX_TITLE_LENGTH}
           placeholder="Add title"
           autoFocus
         />
-
-        <button
-          type="button"
-          onClick={() => void submit()}
-          disabled={saving}
-          className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#0B57D0] px-4 py-2 text-sm font-semibold text-white hover:bg-[#044dc2] disabled:opacity-60 sm:px-5"
-        >
-          {saving ? <Loader2Icon size={14} className="animate-spin" /> : null}
-          Save
-        </button>
-
-        {event && (
+        {event && onDelete && (
           <button
             type="button"
-            onClick={() => void onDelete?.(event.id)}
+            onClick={onDelete}
             disabled={saving}
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-red-500 px-4 py-2 text-sm font-semibold text-white hover:bg-red-600 disabled:opacity-60 sm:px-5"
+            className="hidden shrink-0 rounded-full px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 sm:block dark:text-red-300 dark:hover:bg-gray-700"
           >
             Delete
           </button>
         )}
+        <button type="submit" className={primaryButton} disabled={saving} aria-busy={saving}>
+          Save
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-red-600 sm:ml-14 dark:text-red-400">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-4 space-y-3 sm:ml-14">
+        <WhenFields value={when} onChange={setWhen} showTimeZone />
+        <RecurrencePicker
+          value={recurrence}
+          onChange={setRecurrence}
+          startDate={parseISO(when.start)}
+          allDay={when.allDay}
+        />
       </div>
 
-      <div className="flex flex-1 flex-col overflow-auto px-6 sm:flex-row">
-        <div className="flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1 py-2">
-            {/* Start date */}
-            <div className="relative">
-              <input
-                type="date"
-                className="cursor-pointer rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus:outline-none dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                value={start.slice(0, 10)}
-                onChange={(e) =>
-                  setStart(
-                    allDay ? `${e.target.value}T00:00` : `${e.target.value}T${start.slice(11, 16)}`,
-                  )
-                }
-              />
-            </div>
-
-            {/* Start time — only when not all-day */}
-            {!allDay && (
-              <input
-                type="time"
-                className="cursor-pointer rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus:outline-none dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                value={start.slice(11, 16)}
-                onChange={(e) => setStart(`${start.slice(0, 10)}T${e.target.value}`)}
-              />
-            )}
-
-            <span className="px-1 text-sm">to</span>
-
-            {/* End time — only when not all-day */}
-            {!allDay && (
-              <input
-                type="time"
-                className="cursor-pointer rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus:outline-none dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                value={end.slice(11, 16)}
-                onChange={(e) => setEnd(`${end.slice(0, 10)}T${e.target.value}`)}
-              />
-            )}
-
-            {/* End date */}
-            <input
-              type="date"
-              className="cursor-pointer rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus:outline-none dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-              value={allDay ? end.slice(0, 10) : end.slice(0, 10)}
-              onChange={(e) =>
-                setEnd(
-                  allDay ? `${e.target.value}T00:00` : `${e.target.value}T${end.slice(11, 16)}`,
-                )
-              }
-            />
-          </div>
-
-          <div className="flex items-center gap-6 py-1">
-            <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-              <input
-                type="checkbox"
-                checked={allDay}
-                onChange={(e) => onToggleAllDayWhenShown(e.target.checked)}
-                className="h-4 w-4 rounded accent-[#0B57D0]"
-              />
-              All day
-            </label>
-
-            <RecurrencePicker
-              value={recurrence}
-              onChange={setRecurrence}
-              startDate={recurrencePickerStartDate}
-            />
-          </div>
-
-          <div className="my-6 rounded-lg bg-white p-2 shadow dark:bg-gray-900">
-            {/* ── Tabs: Event details / Find a time ────────────────────────────────── */}
-            <div className="border-b border-gray-200 pt-4 dark:border-gray-700">
-              {eventFormOption.map((option) => (
+      <div className="mt-6 grid gap-x-10 gap-y-6 sm:ml-14 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          {!isTask && (
+            <div role="tablist" className="flex gap-6 border-b border-[var(--gcal-border)]">
+              {eventFormOption.map((o) => (
                 <button
-                  key={option.value}
+                  key={o.value}
                   type="button"
-                  className={[
-                    'px-4 py-2 text-sm font-medium transition-colors',
-                    tab === option.value
-                      ? 'border-b-2 border-[#0B57D0] text-[#0B57D0]'
-                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200',
-                  ].join(' ')}
-                  onClick={() => setTab(option.value)}
+                  role="tab"
+                  aria-selected={tab === o.value}
+                  onClick={() => setTab(o.value)}
+                  className={`-mb-px border-b-2 py-2 text-sm font-medium ${
+                    tab === o.value
+                      ? 'border-[#0B57D0] text-[#0B57D0] dark:border-blue-300 dark:text-blue-300'
+                      : 'border-transparent text-[var(--gcal-text-muted)] hover:text-[var(--gcal-text)]'
+                  }`}
                 >
-                  {option.label}
+                  {o.label}
                 </button>
               ))}
             </div>
+          )}
 
-            {tab === 'detail' && (
-              <div className="space-y-1 pt-2">
-                {/* Location */}
-                <div className="flex items-start gap-4 rounded-lg px-2 py-2">
-                  <div className="mt-2 shrink-0">
-                    <MapPinIcon size={20} className="text-gray-500" />
-                  </div>
-                  <div className="flex-1">
-                    <LocationAutocomplete
-                      value={location}
-                      onChange={(v) => {
-                        setLocation(v);
-                        setLocationPlace(null);
-                      }}
-                      onSelect={(place) => {
-                        setLocation(place.display_name);
-                        setLocationPlace(place);
-                      }}
-                      placeholder="Add location"
-                    />
-                  </div>
-                </div>
+          {tab === 'time' && (
+            <FindTime
+              me={user.status === 'authenticated' ? user.user.email : ''}
+              guests={guests.map((g) => g.email)}
+              when={when}
+              onChange={setWhen}
+            />
+          )}
 
-                {/* Notifications */}
-                <div className="flex items-start gap-4 px-2 py-2">
-                  <div className="mt-2 shrink-0">
-                    <BellIcon size={20} className="text-gray-500" />
-                  </div>
-                  <div className="flex-1 space-y-2">
-                    {notifications.map((n) => (
-                      <div key={n.id} className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label="Reminder type"
-                          className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                          value={n.method}
-                          onChange={(e) => updateNotification(n.id, { method: e.target.value })}
-                        >
-                          {notificationOption
-                            // Offer the popup kind only to a reminder that already is one.
-                            .filter(
-                              (o) => o.value !== 'notification' || n.method === 'notification',
-                            )
-                            .map((o) => (
-                              <option key={o.value} value={o.value}>
-                                {o.label}
-                              </option>
-                            ))}
-                        </select>
-
-                        <input
-                          type="number"
-                          aria-label="Reminder amount"
-                          min={1}
-                          max={40320}
-                          value={n.amount}
-                          className="w-16 rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200"
-                          onChange={(e) =>
-                            updateNotification(n.id, { amount: Number(e.target.value) })
-                          }
-                        />
-
-                        <select
-                          aria-label="Reminder unit"
-                          value={n.unit}
-                          className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                          onChange={(e) =>
-                            updateNotification(n.id, {
-                              unit: e.target.value as NotificationItem['unit'],
-                            })
-                          }
-                        >
-                          {unitOfTimeOptions.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-
-                        <button
-                          type="button"
-                          onClick={() => removeNotification(n.id)}
-                          className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700"
-                          aria-label="Remove notification"
-                        >
-                          <XIcon size={16} />
-                        </button>
-                      </div>
-                    ))}
-
-                    <button
-                      type="button"
-                      onClick={addNotification}
-                      className="text-sm font-medium text-[#0B57D0] hover:underline"
-                    >
-                      Add notification
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 px-2 py-2">
-                  <div className="shrink-0">
-                    <BriefcaseBusinessIcon size={20} className="text-gray-500" />
-                  </div>
-                  <div className="flex flex-1 flex-wrap items-center gap-3">
-                    {/* Status: Busy / Free */}
+          <div className={tab === 'detail' ? 'pt-1' : 'hidden'}>
+            {!isTask && (
+              <>
+                <div className={row}>
+                  <VideoIcon size={20} className={icon} aria-hidden="true" />
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                     <select
-                      className="rounded-md bg-gray-100 px-3 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                      value={busy}
-                      onChange={(e) => setBusy(e.target.value as 'busy' | 'free')}
+                      aria-label="Video meeting"
+                      className={inputClass}
+                      value={meeting}
+                      onChange={(e) => setMeeting(e.target.value as Meeting)}
                     >
-                      {statusOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
+                      <option value="none">No video meeting</option>
+                      <option value="jitsi">Jitsi meeting</option>
+                      <option value="custom">Another meeting link</option>
                     </select>
-
-                    {/* Visibility */}
-                    <select
-                      className="rounded-md bg-gray-100 px-3 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                      value={visibility}
-                      onChange={(e) =>
-                        setVisibility(e.target.value as 'default' | 'public' | 'private')
-                      }
-                    >
-                      {eventVisibilityOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Color picker row */}
-
-                <div className="flex items-center gap-4 px-2 py-2">
-                  <div className="shrink-0">
-                    <CalendarIcon size={20} className="text-gray-500" />
-                  </div>
-                  <div className="flex flex-1 flex-wrap items-center gap-3">
-                    {calendars && calendars.length > 0 && (
-                      <select
-                        className="rounded border px-2 py-1.5 text-sm"
-                        value={calendarId}
-                        onChange={(e) => setCalendarId(e.target.value)}
-                      >
-                        {calendars.map((cal) => (
-                          <option key={cal.id} value={cal.id}>
-                            {cal.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <ColorPicker value={color} onChange={setColor} />
-                  </div>
-                </div>
-
-                {/* Meeting option */}
-                <div className="flex flex-col gap-2 px-2 py-1">
-                  {/* Row 1: icon + checkbox */}
-                  <div className="flex items-center gap-4">
-                    <div className="w-5 shrink-0">
-                      <VideoIcon size={20} className="text-gray-500" />
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-                      <input
-                        type="checkbox"
-                        checked={addMeeting}
-                        onChange={(e) => setAddMeeting(e.target.checked)}
-                        className="h-4 w-4 rounded accent-[#0B57D0]"
-                      />
-                      <span>Add meeting (Jitsi)</span>
-                    </label>
-                  </div>
-
-                  {/* Row 2: provider + URL (when addMeeting is on) */}
-                  {addMeeting && (
-                    <div className="ml-9 flex flex-wrap items-center gap-2">
-                      <select
-                        value={meetingProvider ?? 'jitsi'}
-                        onChange={(e) => setMeetingProvider(e.target.value)}
-                        className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                      >
-                        <option value="jitsi">Jitsi (generate)</option>
-                        <option value="custom">Custom URL</option>
-                      </select>
-
+                    {meeting === 'custom' && (
                       <input
                         type="url"
-                        placeholder="Optional meeting URL"
+                        aria-label="Meeting link"
+                        placeholder="https://"
+                        maxLength={2000}
+                        className={`${inputClass} min-w-0 flex-1`}
                         value={meetingUrl}
                         onChange={(e) => setMeetingUrl(e.target.value)}
-                        className="min-w-0 flex-1 rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
                       />
-                    </div>
-                  )}
-
-                  {/* Row 3: Join meeting link */}
-                  {event && apiAny?.meetingUrl && (
-                    <div className="ml-9">
+                    )}
+                    {meeting === 'jitsi' && hadMeeting === 'jitsi' && (
                       <a
-                        href={String(apiAny.meetingUrl)}
+                        href={event!.meetingUrl!}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 rounded-full bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700"
+                        className="text-sm font-medium text-[#0B57D0] hover:underline dark:text-blue-300"
                       >
-                        <VideoIcon size={14} />
                         Join meeting
                       </a>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-
-                <div className="flex items-start gap-4 px-2 py-2">
-                  <div className="mt-2 shrink-0">
-                    <NotebookPenIcon size={20} className="text-gray-500" />
+                <div className={row}>
+                  <MapPinIcon size={20} className={icon} aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <LocationAutocomplete value={location} onChange={setLocation} />
                   </div>
-                  <div className="flex-1 overflow-hidden rounded-lg border border-gray-800 bg-white dark:bg-gray-800 dark:text-gray-200">
-                    {/* Rich text toolbar + editable area */}
-                    <div className="flex items-center gap-1 border-b border-gray-300 px-2 py-1 dark:border-gray-700">
-                      <ToolbarButtonLocal
-                        label="Bold"
-                        onClick={() => exec('bold')}
-                        active={boldActive}
-                      >
-                        <BoldIcon size={14} />
-                      </ToolbarButtonLocal>
-                      <ToolbarButtonLocal
-                        label="Italic"
-                        onClick={() => exec('italic')}
-                        active={italicActive}
-                      >
-                        <ItalicIcon size={14} />
-                      </ToolbarButtonLocal>
-                      <ToolbarButtonLocal
-                        label="Underline"
-                        onClick={() => exec('underline')}
-                        active={underlineActive}
-                      >
-                        <UnderlineIcon size={16} />
-                      </ToolbarButtonLocal>
-                    </div>
-                    <div
-                      contentEditable
-                      ref={descRef}
-                      onCompositionStart={onCompositionStart}
-                      onCompositionEnd={onCompositionEnd}
-                      onInput={(e) => {
-                        // update ref only; avoid setState to prevent re-renders while typing
-                        descriptionHtmlRef.current = (e.target as HTMLElement).innerHTML;
-                      }}
-                      onBlur={() => {
-                        // sync to state when user leaves the editor
-                        setDescriptionHtml(descriptionHtmlRef.current);
-                      }}
-                      suppressContentEditableWarning
-                      className="min-h-[120px] w-full resize-none p-3 text-sm text-gray-700 placeholder-gray-400 focus:outline-none dark:bg-gray-900 dark:text-gray-200"
-                      aria-label="Event description"
-                      role="textbox"
-                    />
-                  </div>
+                </div>
+              </>
+            )}
+            {own && (
+              <div className={row}>
+                <BellIcon size={20} className={icon} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <NotificationsEditor value={reminders} onChange={setNotifications} />
                 </div>
               </div>
             )}
-
-            {tab === 'time' && (
-              <div className="py-6 text-sm text-gray-400">Find a time — coming soon</div>
+            {own && (
+              <div className={row}>
+                <CalendarIcon size={20} className={icon} aria-hidden="true" />
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <CalendarSelect value={calendarId} onChange={setCalendarId} ownOnly={isTask} />
+                  <ColorPicker value={color} calendarColor={calendarColor} onChange={setColor} />
+                </div>
+              </div>
             )}
-          </div>
-
-          {/* Validation error */}
-          {submitError && <p className="text-sm text-red-600">{submitError}</p>}
-        </div>
-
-        <div className="w-full shrink-0 border-t px-4 py-4 sm:w-2/5 sm:border-t-0 sm:px-8 sm:py-32 dark:border-gray-700">
-          <h3 className="mb-3 w-fit border-b-2 border-[#0B57D0] text-sm font-semibold text-[#0B57D0] dark:text-gray-300">
-            Guests
-          </h3>
-
-          {/* Add guest input */}
-          <div className="flex items-center gap-2 rounded-md bg-gray-200 px-3 py-1.5 focus-within:border-[#0B57D0] hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">
-            <UsersIcon size={16} className="shrink-0 text-gray-400" />
-            <input
-              className="flex-1 text-sm text-gray-700 placeholder-gray-400 focus:outline-none dark:bg-transparent dark:text-gray-200"
-              value={guestInput}
-              onChange={(e) => {
-                setGuestInput(e.target.value);
-                if (guestError) setGuestError(null);
-              }}
-              onKeyDown={onGuestInputKey}
-              placeholder="Add guests"
-            />
-          </div>
-
-          {guestError && <p className="mt-1 text-xs text-red-600">{guestError}</p>}
-
-          {/* Guest list */}
-          {guests.length > 0 && (
-            <ul className="mt-3 space-y-2">
-              {guests.map((g, i) => (
-                <li
-                  key={`${g}-${i}`}
-                  className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-800"
-                >
-                  {/* Avatar circle */}
-                  <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0B57D0] text-xs font-semibold text-white">
-                      {typeof g === 'string' ? g[0]?.toUpperCase() : g.email[0]?.toUpperCase()}
-                    </div>
-                    <span className="text-sm text-gray-700 dark:text-gray-300">
-                      {typeof g === 'string' ? g : g.email}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setGuests((prev) => prev.filter((_, idx) => idx !== i))}
-                    className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-                    aria-label={`Remove ${g}`}
+            {!isTask && (
+              <div className={row}>
+                <BriefcaseBusinessIcon size={20} className={icon} aria-hidden="true" />
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Show as"
+                    className={inputClass}
+                    value={busyStatus}
+                    onChange={(e) => setBusyStatus(e.target.value as 'free' | 'busy')}
                   >
-                    <XIcon size={14} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {/* TODO: Guest permissions */}
-          {/* <div className="mt-4 border-t border-gray-100 pt-4 dark:border-gray-700">
-            <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
-              Guest permissions
-            </p>
-            <div className="space-y-2">
-              {permissionOptions.map(({ key, label }) => (
-                <label key={key} className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={guestPermissions.includes(key)}
-                    onChange={(e) => {
-                      setGuestPermissions((prev) =>
-                        e.target.checked ? [...prev, key] : prev.filter((x) => x !== key),
-                      );
-                    }}
-                    className="h-4 w-4 rounded accent-[#0B57D0]"
-                  />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">{label}</span>
-                </label>
-              ))}
+                    {statusOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Visibility"
+                    className={inputClass}
+                    value={visibility}
+                    onChange={(e) =>
+                      setVisibility(e.target.value as 'default' | 'public' | 'private')
+                    }
+                  >
+                    {eventVisibilityOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+            <div className={row}>
+              <AlignLeftIcon size={20} className={icon} aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <DescriptionEditor initial={description} onChange={setDescription} />
+              </div>
             </div>
           </div>
-          */}
         </div>
+
+        {!isTask && (
+          <section aria-labelledby="guests-title" className="min-w-0">
+            <h2
+              id="guests-title"
+              className="border-b border-[var(--gcal-border)] py-2 text-sm font-medium"
+            >
+              Guests
+            </h2>
+            <div className="pt-4">
+              <GuestsField
+                guests={guests}
+                onChange={setGuests}
+                pending={pendingGuest}
+                onPending={setPendingGuest}
+              />
+            </div>
+            {(guests.length > 0 || pendingGuest) && (
+              <fieldset className="mt-4 space-y-2 text-sm">
+                <legend className="mb-2 font-medium">Guest permissions</legend>
+                {GUEST_PERMISSIONS.map((p) => (
+                  <label key={p.id} className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#0B57D0]"
+                      checked={permissions.includes(p.id)}
+                      onChange={(e) =>
+                        setPermissions((prev) =>
+                          e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id),
+                        )
+                      }
+                    />
+                    {p.label}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </section>
+        )}
       </div>
-    </div>
+      {event && onDelete && (
+        <button
+          type="button"
+          onClick={onDelete}
+          disabled={saving}
+          className="mt-6 w-full rounded-full border border-[var(--gcal-border)] py-2.5 text-sm font-medium text-red-700 sm:hidden dark:text-red-300"
+        >
+          Delete
+        </button>
+      )}
+    </form>
   );
 }
 
 export default EventFullscreenForm;
-
-function exec(command: string, value?: string) {
-  try {
-    document.execCommand(command, false, value ?? undefined);
-  } catch {
-    // noop
-  }
-}

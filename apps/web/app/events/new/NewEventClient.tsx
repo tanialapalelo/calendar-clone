@@ -3,16 +3,19 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { EventFullscreenForm } from '@/components/calendar/events/forms/EventFullscreenForm';
-import { createEvent, GuestInput, normalizeRuleOnly } from '@/lib/api/events';
-import { ApiError } from '@/lib/api/client';
-import { parseIsoDateOrToday } from '@/lib/date';
-import { clearEventDraft, peekEventDraft, type EventDraft } from '@/lib/events/draft';
 import { useToast } from '@/components/ui/Toast';
+import { ApiError } from '@/lib/api/client';
+import { createEvent, toEventInput } from '@/lib/api/events';
+import { parseIsoDateOrToday } from '@/lib/date';
+import { announceChange } from '@/lib/events/changed';
+import { clearEventDraft, type EventDraft, peekEventDraft } from '@/lib/events/draft';
+import { useSettings } from '@/lib/settings/useSettings';
 
 export default function NewEventClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { showToast } = useToast();
+  const { loaded } = useSettings();
 
   // What was typed in the compact dialog before "More options". Read after
   // mount (sessionStorage does not exist on the server); `undefined` means not
@@ -28,70 +31,31 @@ export default function NewEventClient() {
   // A missing or invalid ?date= means today. Memoised so the form's key stays put.
   const initialDate = useMemo(() => parseIsoDateOrToday(dateParam ?? null), [dateParam]);
 
-  // Type guard to assert the UI's guests value matches the GuestInput[] shape
-  function isGuestInputArray(x: unknown): x is Array<GuestInput> {
-    if (!Array.isArray(x)) return false;
-    return x.every((it) => {
-      if (typeof it === 'string') return true;
-      if (
-        it &&
-        typeof it === 'object' &&
-        'email' in it &&
-        typeof (it as { email?: unknown }).email === 'string'
-      )
-        return true;
-      return false;
-    });
-  }
-
   const handleCreate = async (evt: CalendarEvent) => {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
     try {
-      const guests = isGuestInputArray(evt.guests) ? evt.guests : undefined;
-
       await createEvent({
-        title: evt.title,
-        startAt: evt.start,
-        endAt: evt.end,
-        allDay: evt.allDay,
-        startDate: evt.allDay ? (evt.startDate ?? undefined) : undefined,
-        endDate: evt.allDay ? (evt.endDate ?? undefined) : undefined,
-        description: evt.description,
-        location: evt.location,
-        color: evt.color,
-        recurrenceRule: normalizeRuleOnly(evt.recurrence ?? null),
-        timeZone: tz,
-        recurrenceTimeZone: tz,
-        // pass guests as either string[] or {email, permissions[]}[] to preserve permissions
-        guests,
-        notifications: evt.notifications,
-        visibility: evt.visibility,
-        busyStatus: evt.busyStatus,
-        // Meeting-related fields: forward flags so backend can generate or persist meeting URL
-        addMeeting: evt.addMeeting ?? undefined,
-        meetingProvider: evt.meetingProvider ?? undefined,
-        meetingUrl: evt.meetingUrl ?? undefined,
-        meetingData: evt.meetingData ?? undefined,
+        ...toEventInput(evt),
+        kind: evt.isTask ? 'task' : 'event',
+        timeZone: evt.timeZone,
+        recurrenceTimeZone: evt.timeZone,
       });
-
-      // Success — go back to the calendar
       clearEventDraft();
-      showToast('Event created', 'success');
+      showToast(evt.isTask ? 'Task created' : 'Event created', 'success');
+      announceChange();
       router.push('/');
-      return true;
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        router.replace('/login');
-        return false;
-      }
-      console.error('createEvent failed', err);
-      showToast('Failed to create event', 'error');
-      return false;
+      if (err instanceof ApiError && err.status === 401) return router.replace('/login');
+      showToast(
+        err instanceof ApiError && err.status === 400 && err.message
+          ? String(err.message)
+          : 'Failed to create event',
+        'error',
+      );
     }
   };
 
-  if (draft === undefined) return null;
+  // The length and reminders of a new event come from the settings.
+  if (draft === undefined || !loaded) return null;
 
   return (
     <EventFullscreenForm

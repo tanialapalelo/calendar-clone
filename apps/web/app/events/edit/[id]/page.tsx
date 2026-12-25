@@ -1,29 +1,36 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { EventFullscreenForm } from '@/components/calendar/events/forms/EventFullscreenForm';
+import { useEffect, useState } from 'react';
 import { EventPageShell } from '@/components/calendar/events/EventPageShell';
-import type { GuestInput, RecurrenceScope } from '@/lib/api/events';
+import { EventFullscreenForm } from '@/components/calendar/events/forms/EventFullscreenForm';
+import { useChangePrompt } from '@/components/calendar/events/RecurrenceScopeModal';
+import { primaryButton } from '@/components/ui/Dialog';
+import { useToast } from '@/components/ui/Toast';
+import { ApiError } from '@/lib/api/client';
 import {
   apiEventToCalendarEvent,
   deleteEvent,
   getEvent,
-  normalizeGuestsToStrings,
-  normalizeRuleOnly,
+  restoreEvent,
   updateEvent,
 } from '@/lib/api/events';
-import { ApiError } from '@/lib/api/client';
-import { RecurrenceScopeModal } from '@/components/calendar/events/RecurrenceScopeModal';
-import { useToast } from '@/components/ui/Toast';
+import { changeInput, guestsChanged, scopesFor } from '@/lib/events/change-input';
+import { announceChange } from '@/lib/events/changed';
 import { getInstanceId, updateTargetId } from '@/lib/events/target-id';
 
-function getInstanceIdFromRoute(masterId: string, occ: string | null): string | null {
-  if (!occ) return null;
-  const d = new Date(occ);
-  if (Number.isNaN(d.getTime())) return null;
-  return `${masterId}@${occ}`;
+function Message({ children }: { children: React.ReactNode }) {
+  return (
+    <EventPageShell>
+      <div className="mx-auto max-w-md py-16 text-center">
+        <p>{children}</p>
+        <Link href="/" className={`mt-4 inline-block ${primaryButton}`}>
+          Back to calendar
+        </Link>
+      </div>
+    </EventPageShell>
+  );
 }
 
 export default function EditEventPage() {
@@ -31,195 +38,114 @@ export default function EditEventPage() {
   const params = useParams();
   const searchParams = useSearchParams();
   const { showToast } = useToast();
+  const { ask, prompt } = useChangePrompt();
 
   const id = String(params?.id ?? '');
   const occ = searchParams.get('occ');
-
   const [ev, setEv] = useState<CalendarEvent | null>(null);
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [scopeOpen, setScopeOpen] = useState(false);
-  const [pendingAction, setPendingAction] = useState<
-    { type: 'save'; payload: CalendarEvent } | { type: 'delete'; payload: CalendarEvent } | null
-  >(null);
 
   useEffect(() => {
     if (!id) return;
-
-    const run = async () => {
-      setLoading(true);
-      setLoadError(null);
-      const fetchId = occ ? `${id}@${occ}` : id;
-
-      try {
-        const data = await getEvent(fetchId);
-        setEv(apiEventToCalendarEvent(data));
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) router.replace('/login');
-        else {
-          console.error('getEvent failed', err);
-          setLoadError(
-            err instanceof ApiError && err.status === 404
-              ? 'We could not find that event. It may have been deleted.'
-              : 'We could not load that event. Please try again.',
-          );
-        }
-      } finally {
-        setLoading(false);
-      }
+    let current = true;
+    getEvent(occ ? `${id}@${occ}` : id)
+      .then((data) => current && setEv(apiEventToCalendarEvent(data)))
+      .catch((err: unknown) => {
+        if (!current) return;
+        if (err instanceof ApiError && err.status === 401) return router.replace('/login');
+        if (!(err instanceof ApiError && err.status === 404)) console.error('getEvent failed', err);
+        setLoadError(
+          err instanceof ApiError && err.status === 404
+            ? 'We could not find that event. It may have been deleted.'
+            : 'We could not load that event. Please try again.',
+        );
+      });
+    return () => {
+      current = false;
     };
-
-    void run();
   }, [id, occ, router]);
 
-  const handleSave = async (updated: CalendarEvent, scope?: RecurrenceScope) => {
-    // An occurrence is addressed as itself for every scope (see updateTargetId).
-    const targetId = updateTargetId(
-      updated,
-      getInstanceId(updated) ?? getInstanceIdFromRoute(id, occ),
+  const failed = (err: unknown, message: string) => {
+    if (err instanceof ApiError && err.status === 401) return router.replace('/login');
+    // A 4xx says what is wrong with the input; that helps more than "failed".
+    showToast(
+      err instanceof ApiError && err.status === 400 && err.message ? String(err.message) : message,
+      'error',
     );
-
-    try {
-      await updateEvent(
-        targetId,
-        {
-          title: updated.title,
-          startAt: updated.start,
-          endAt: updated.end,
-          allDay: updated.allDay,
-          startDate: updated.allDay ? (updated.startDate ?? undefined) : undefined,
-          endDate: updated.allDay ? (updated.endDate ?? undefined) : undefined,
-          description: updated.description ?? '',
-          location: updated.location ?? '',
-          color: updated.color ?? null,
-          recurrenceRule: normalizeRuleOnly(updated.recurrence ?? null),
-          guests: normalizeGuestsToStrings(updated.guests as unknown as Array<GuestInput>) ?? [],
-          notifications: updated.notifications ?? [],
-          visibility: updated.visibility ?? 'default',
-          busyStatus: updated.busyStatus ?? 'busy',
-          // Meeting-related fields - allow edit page to request generation or provide explicit URL
-          addMeeting: updated.addMeeting ?? undefined,
-          meetingProvider: updated.meetingProvider ?? undefined,
-          meetingUrl: updated.meetingUrl ?? undefined,
-          meetingData: updated.meetingData ?? undefined,
-        },
-        scope,
-      );
-      showToast('Event updated', 'success');
-      router.push('/');
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) router.replace('/login');
-      else console.error('updateEvent failed', err);
-      showToast('Failed to update event', 'error');
-      return false;
-    }
   };
 
-  const handleDelete = async (eventToDelete: CalendarEvent, scope?: RecurrenceScope) => {
-    const isInstance = eventToDelete.isRecurringInstance && eventToDelete.recurringEventId;
-    const masterIdFromRoute = id;
-    const instanceId =
-      getInstanceId(eventToDelete) ??
-      getInstanceIdFromRoute(masterIdFromRoute, occ) ??
-      eventToDelete.id;
-    const targetId =
-      isInstance && scope && scope !== 'all'
-        ? instanceId
-        : isInstance
-          ? masterIdFromRoute
-          : eventToDelete.id;
-
-    try {
-      await deleteEvent(String(targetId), scope);
-      showToast('Event deleted', 'success');
-      router.push('/');
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) router.replace('/login');
-      else console.error('deleteEvent failed', err);
-      showToast('Failed to delete event', 'error');
-      return false;
-    }
-  };
-
-  if (!loading && !ev && loadError) {
+  if (loadError) return <Message>{loadError}</Message>;
+  if (!ev) {
     return (
-      <EventPageShell title="Edit event">
-        <div className="mx-auto max-w-md py-16 text-center">
-          <p className="text-base text-gray-800 dark:text-gray-100">{loadError}</p>
-          <Link
-            href="/"
-            className="mt-4 inline-block rounded-full bg-[#0B57D0] px-5 py-2 text-sm font-semibold text-white hover:bg-[#044dc2]"
-          >
-            Back to calendar
-          </Link>
-        </div>
-      </EventPageShell>
-    );
-  }
-
-  if (loading || !ev) {
-    return (
-      <EventPageShell title="Edit event">
-        <div className="flex items-center gap-3 text-sm text-gray-500">
+      <EventPageShell>
+        <div role="status" className="flex items-center gap-3 text-sm">
           <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#0B57D0] border-t-transparent" />
           Loading event…
         </div>
       </EventPageShell>
     );
   }
+  if (ev.canEdit === false) return <Message>You can see this event but not change it.</Message>;
+
+  const save = async (next: CalendarEvent) => {
+    const opts = await ask(next, 'update', {
+      scopes: scopesFor(ev, next),
+      guests: guestsChanged(ev, next) || undefined,
+    });
+    if (!opts) return;
+    try {
+      // An occurrence is addressed as itself for every scope (see updateTargetId).
+      await updateEvent(
+        updateTargetId(next, getInstanceId(next)),
+        changeInput(ev, next, opts),
+        opts.scope,
+      );
+      showToast(ev.isTask ? 'Task updated' : 'Event updated', 'success');
+      announceChange();
+      router.push('/');
+    } catch (err) {
+      failed(err, 'Failed to update event');
+    }
+  };
+
+  const remove = async () => {
+    const leaving = ev.access === 'guest';
+    const opts = await ask(ev, 'delete', leaving ? { scopes: ['all'] } : {});
+    if (!opts) return;
+    const whole = !opts.scope || opts.scope === 'all';
+    const target = whole ? (ev.recurringEventId ?? ev.id) : (getInstanceId(ev) ?? ev.id);
+    try {
+      await deleteEvent(target, opts.scope, opts.notifyGuests !== false);
+    } catch (err) {
+      return failed(err, 'Failed to delete event');
+    }
+    const undo = () =>
+      restoreEvent(target).then(
+        () => announceChange(),
+        () => showToast('That could not be undone', 'error'),
+      );
+    showToast(
+      leaving ? 'Removed from your calendar' : 'Moved to trash',
+      'success',
+      leaving || opts.scope === 'following'
+        ? undefined
+        : { label: 'Undo', onClick: () => void undo() },
+    );
+    announceChange();
+    router.push('/');
+  };
 
   return (
-    <EventPageShell title="Edit event">
+    <EventPageShell>
       <EventFullscreenForm
         key={ev.id}
         event={ev}
         initialDate={new Date(ev.start)}
         onClose={() => router.push('/')}
-        onSave={(e) => {
-          if (e.isRecurringInstance) {
-            setPendingAction({ type: 'save', payload: e });
-            setScopeOpen(true);
-            return;
-          }
-          return handleSave(e);
-        }}
-        onDelete={(eventId) => {
-          if (!ev) return;
-          if (ev.isRecurringInstance) {
-            setPendingAction({ type: 'delete', payload: ev });
-            setScopeOpen(true);
-            return;
-          }
-          if (confirm('Delete this event?')) {
-            void handleDelete({ ...ev, id: eventId });
-          }
-        }}
+        onSave={save}
+        onDelete={() => void remove()}
       />
-
-      <RecurrenceScopeModal
-        key={`${pendingAction?.payload?.id ?? 'none'}-${pendingAction?.type ?? 'none'}-${scopeOpen ? 'open' : 'closed'}`}
-        open={scopeOpen}
-        title={
-          pendingAction?.type === 'delete' ? 'Delete recurring event' : 'Update recurring event'
-        }
-        defaultScope="this"
-        onCancel={() => {
-          setScopeOpen(false);
-          setPendingAction(null);
-        }}
-        onConfirm={(scope) => {
-          if (!pendingAction) return;
-          if (pendingAction.type === 'save') {
-            void handleSave(pendingAction.payload, scope);
-          } else {
-            void handleDelete(pendingAction.payload, scope);
-          }
-          setScopeOpen(false);
-          setPendingAction(null);
-        }}
-      />
+      {prompt}
     </EventPageShell>
   );
 }

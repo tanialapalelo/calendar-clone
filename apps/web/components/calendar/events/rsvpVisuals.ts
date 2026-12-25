@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+
 // Centralized RSVP visuals helper used by calendar views
 
 // Helper: accept '#RRGGBB' or 'rgba(...)' and return an rgba() string with provided alpha
@@ -23,21 +25,15 @@ function toRgba(input: string | undefined, alpha = 0.16) {
   return `rgba(3,155,229,${alpha})`;
 }
 
-function extractLighterColorFromGuests(guests: unknown): string | undefined {
-  if (!guests) return undefined;
-  if (typeof guests === 'object' && !Array.isArray(guests)) {
-    const obj = guests as Record<string, unknown>;
-    if (typeof obj.lighterColor === 'string') return obj.lighterColor;
-  }
-  if (Array.isArray(guests)) {
-    for (const g of guests) {
-      if (g && typeof g === 'object') {
-        const gg = g as Record<string, unknown>;
-        if (typeof gg.lighterColor === 'string') return gg.lighterColor;
-      }
-    }
-  }
-  return undefined;
+/** White text on amber or mint is unreadable, so light colours get dark text. */
+export function isLightColor(color: string): boolean {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color.trim());
+  if (!m) return false;
+  const [r, g, b] = m.slice(1).map((v) => {
+    const c = parseInt(v, 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.36;
 }
 
 export type RsvpVisuals = {
@@ -60,7 +56,8 @@ export function resolveRsvpVisuals(ev: unknown): RsvpVisuals {
     | {
         userRsvp?: string;
         color?: string;
-        guests?: unknown;
+        isTask?: boolean;
+        completedAt?: string | null;
       }
     | undefined;
   // Only the signed-in user's own answer counts. Falling back to another
@@ -70,8 +67,8 @@ export function resolveRsvpVisuals(ev: unknown): RsvpVisuals {
   const isDeclined = rsvp === 'declined';
   const isTentative = rsvp === 'tentative';
 
-  const guestLighter = extractLighterColorFromGuests(evt?.guests);
-  const baseColor = (guestLighter ?? evt?.color ?? '#039BE5') as string;
+  const baseColor = evt?.color ?? '#039BE5';
+  const isDone = !!evt?.isTask && !!evt.completedAt;
   const stripe = toRgba(baseColor, 0.16);
   // Tentative: denser diagonal stripes; declined -> transparent
   const background = isDeclined
@@ -80,8 +77,12 @@ export function resolveRsvpVisuals(ev: unknown): RsvpVisuals {
       ? `repeating-linear-gradient(135deg, ${stripe} 0 3px, transparent 3px 7px), ${baseColor}`
       : baseColor;
   const borderLeft = isTentative ? `4px solid ${baseColor}` : undefined;
-  const titleClass = isDeclined ? 'line-through' : '';
-  const textColorClass = isDeclined ? 'text-[#0B57D0]' : 'text-white';
+  const titleClass = isDeclined || isDone ? 'line-through' : '';
+  const textColorClass = isDeclined
+    ? 'text-[#0B57D0] dark:text-blue-300'
+    : isLightColor(baseColor)
+      ? 'text-gray-900'
+      : 'text-white';
 
   return {
     rsvp,
@@ -92,5 +93,28 @@ export function resolveRsvpVisuals(ev: unknown): RsvpVisuals {
     borderLeft,
     titleClass,
     textColorClass,
+  };
+}
+
+/**
+ * How an event is drawn as a filled block or bar. An invitation without an
+ * answer, or a declined one, is an outline instead of a filled block.
+ */
+export function eventBlock(ev: CalendarEvent): {
+  style: CSSProperties;
+  textClass: string;
+  titleClass: string;
+} {
+  const v = resolveRsvpVisuals(ev);
+  if (v.isDeclined || v.rsvp === 'needsAction')
+    return {
+      style: { background: 'var(--bg-surface)', border: `1px solid ${v.baseColor}` },
+      textClass: 'text-[var(--gcal-text)]',
+      titleClass: v.titleClass,
+    };
+  return {
+    style: { background: v.background, borderLeft: v.borderLeft },
+    textClass: v.textColorClass,
+    titleClass: v.titleClass,
   };
 }

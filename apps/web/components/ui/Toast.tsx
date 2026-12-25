@@ -10,16 +10,22 @@ export type Toast = {
   id: string;
   message: string;
   type: ToastType;
+  /** One thing to do about it, such as Undo. */
+  action?: ToastAction;
 };
 
+export type ToastAction = { label: string; onClick: () => void };
+
 type ToastContextValue = {
-  showToast: (message: string, type?: ToastType) => void;
+  showToast: (message: string, type?: ToastType, action?: ToastAction) => void;
 };
 
 // ─── Constants ────────────────────────────────────────────────────────────
 /** Maximum number of toasts shown at once — older ones dropped silently. */
 const MAX_TOASTS = 3;
 const TOAST_DURATION_MS = 4000;
+/** Longer when there is something to click. */
+const ACTION_DURATION_MS = 8000;
 
 // ─── Context ──────────────────────────────────────────────────────────────
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -34,7 +40,7 @@ export function useToast() {
 function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) => void }) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pausedRef = useRef(false);
-  const remainingRef = useRef(TOAST_DURATION_MS);
+  const remainingRef = useRef(toast.action ? ACTION_DURATION_MS : TOAST_DURATION_MS);
   const startedAtRef = useRef<number>(0);
 
   // Pause-on-hover: don't dismiss while user is reading the toast.
@@ -99,6 +105,18 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) =
       <span className="flex-1 text-sm text-[var(--gcal-text,#3c4043)] dark:text-gray-100">
         {toast.message}
       </span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            onRemove(toast.id);
+            toast.action?.onClick();
+          }}
+          className="shrink-0 rounded px-2 py-1 text-sm font-semibold text-[#0B57D0] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-gray-700"
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button
         type="button"
         aria-label="Dismiss notification"
@@ -115,15 +133,18 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) =
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const showToast = useCallback((message: string, type: ToastType = 'info') => {
-    const id = crypto.randomUUID();
-    setToasts((prev) => {
-      // Bounded queue: drop oldest if over MAX_TOASTS.
-      // Keeps screen tidy and avoids screen-reader spam.
-      const next = [...prev, { id, message, type }];
-      return next.length > MAX_TOASTS ? next.slice(next.length - MAX_TOASTS) : next;
-    });
-  }, []);
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'info', action?: ToastAction) => {
+      const id = crypto.randomUUID();
+      setToasts((prev) => {
+        // Bounded queue: drop oldest if over MAX_TOASTS.
+        // Keeps screen tidy and avoids screen-reader spam.
+        const next = [...prev, { id, message, type, action }];
+        return next.length > MAX_TOASTS ? next.slice(next.length - MAX_TOASTS) : next;
+      });
+    },
+    [],
+  );
 
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));

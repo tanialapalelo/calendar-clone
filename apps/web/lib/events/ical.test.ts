@@ -247,3 +247,58 @@ describe('round trip', () => {
     ]);
   });
 });
+
+describe('import of changed occurrences', () => {
+  const series = [
+    'UID:s1',
+    'SUMMARY:Standup',
+    'DTSTART:20270104T090000Z',
+    'DTEND:20270104T093000Z',
+    'RRULE:FREQ=DAILY',
+  ];
+
+  it('leaves out removed, moved and cancelled occurrences', () => {
+    const { events } = parseICS(
+      wrap(
+        [...series, 'EXDATE:20270105T090000Z,20270106T090000Z'],
+        [
+          'UID:s1',
+          'RECURRENCE-ID:20270107T090000Z',
+          'SUMMARY:Standup, later',
+          'DTSTART:20270107T110000Z',
+          'DTEND:20270107T113000Z',
+        ],
+        [
+          'UID:s1',
+          'RECURRENCE-ID:20270108T090000Z',
+          'STATUS:CANCELLED',
+          'DTSTART:20270108T090000Z',
+          'DTEND:20270108T093000Z',
+        ],
+      ),
+    );
+    expect(events).toHaveLength(2);
+    expect(events[0]!.exdates).toEqual([
+      '2027-01-05T09:00:00.000Z',
+      '2027-01-06T09:00:00.000Z',
+      '2027-01-07T09:00:00.000Z',
+      '2027-01-08T09:00:00.000Z',
+    ]);
+    // Its own id, so importing the file twice adds neither of them again.
+    expect(events[1]!.icalUid).not.toBe(events[0]!.icalUid);
+  });
+
+  it('does not take the text of an alarm for the text of the event', () => {
+    const { events } = parseICS(
+      wrap([...series, 'BEGIN:VALARM', 'DESCRIPTION:Reminder', 'END:VALARM']),
+    );
+    expect(events[0]!.description).toBeUndefined();
+  });
+
+  it('still reads the events after one with an unfinished alarm', () => {
+    const { events } = parseICS(
+      wrap([...series, 'BEGIN:VALARM'], ['UID:s2', 'SUMMARY:Next', 'DTSTART:20270104T100000Z']),
+    );
+    expect(events.map((e) => e.title)).toEqual(['Standup', 'Next']);
+  });
+});

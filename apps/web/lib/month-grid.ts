@@ -5,10 +5,16 @@ export type MonthCell = {
   isToday: boolean;
 };
 
-export function generateMonthGrid(anchorDate: Date, today: Date = new Date()): MonthCell[] {
+export type WeekStart = 0 | 1 | 6;
+
+export function generateMonthGrid(
+  anchorDate: Date,
+  today: Date = new Date(),
+  weekStartsOn: WeekStart = 0,
+): MonthCell[] {
   const monthStart = startOfMonth(anchorDate);
 
-  const gridStart = startOfWeek(monthStart, { weekStartsOn: 0 });
+  const gridStart = startOfWeek(monthStart, { weekStartsOn });
 
   const cells: MonthCell[] = [];
   for (let i = 0; i < 42; i++) {

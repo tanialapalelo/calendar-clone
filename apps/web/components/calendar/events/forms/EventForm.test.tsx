@@ -21,7 +21,7 @@ describe('EventForm', () => {
     );
     render(
       <EventForm
-        initialDate={new Date('2026-12-22T15:00:00')}
+        slot={{ start: new Date('2026-12-22T15:00:00') }}
         onClose={() => {}}
         onCreate={onCreate}
       />,
@@ -50,7 +50,7 @@ describe('EventForm "More Options"', () => {
     mockPush.mockImplementation(push);
     render(
       <EventForm
-        initialDate={new Date('2026-12-22T15:00:00')}
+        slot={{ start: new Date('2026-12-22T15:00:00') }}
         onClose={() => {}}
         onCreate={() => {}}
       />,

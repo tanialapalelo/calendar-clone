@@ -17,7 +17,7 @@ export function YearView(props: {
   }, [date]);
 
   return (
-    <div className="rounded-2xl border border-[var(--gcal-border,#dadce0)] bg-white p-3 sm:p-4 dark:border-gray-700 dark:bg-gray-900">
+    <div className="h-full overflow-y-auto rounded-2xl border border-[var(--gcal-border,#dadce0)] bg-white p-3 sm:p-4 dark:border-gray-700 dark:bg-gray-900">
       {/*
         Responsive grid:
         - mobile        : 1 col
