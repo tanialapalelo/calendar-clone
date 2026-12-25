@@ -73,6 +73,9 @@ server {
     listen [::]:80;
     server_name calendar.madebytl.com;
 
+    # The default log holds whole addresses and request lines.
+    access_log off;
+    error_log /var/log/nginx/calendar.error.log crit;
     return 301 https://$host$request_uri;
 }
 
@@ -181,6 +184,20 @@ server {
     location ~ ^/v1/auth/(google/(start|callback)|demo|account)$ {
         limit_req zone=calclone_auth burst=10 nodelay;
         proxy_pass http://calclone_api;
+    }
+
+    # These addresses carry a secret (a feed, invitation or booking token), and
+    # nginx writes the whole request line to the error log when it turns a
+    # request away or the API is restarting. Only what is critical is logged here.
+    location ~ ^/v1/(feeds|invitations|booking)/ {
+        error_log /var/log/nginx/calendar.error.log crit;
+        limit_req zone=calclone_api burst=40 nodelay;
+        proxy_pass http://calclone_api;
+    }
+    location ~ ^/(book|invitations)/ {
+        error_log /var/log/nginx/calendar.error.log crit;
+        limit_req zone=calclone_web burst=60 nodelay;
+        proxy_pass http://calclone_web;
     }
 
     location /v1/ {
