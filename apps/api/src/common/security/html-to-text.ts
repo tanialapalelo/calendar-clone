@@ -16,7 +16,7 @@ export function htmlToText(html: string): string {
   return html
     .replace(/<li[^>]*>/gi, '- ')
     .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, '\n')
-    .replace(/<[^<>]*>/g, '')
+    .replace(/<[/!]?[a-z-][^<>]*>/gi, '')
     .replace(/&(nbsp|lt|gt|quot|#39|amp);/g, (m) => ENTITIES[m] ?? m)
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

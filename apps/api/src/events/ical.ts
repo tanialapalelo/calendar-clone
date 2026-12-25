@@ -1,4 +1,3 @@
-import { getTimezoneOffset } from 'date-fns-tz';
 import { htmlToText } from '../common/security/html-to-text';
 import type { EventRow, ExceptionRow } from './event-select';
 import { icsParam, icsText } from './ics-text';
@@ -82,7 +81,20 @@ export function vtimezone(tz: string, aroundYear: number): string[] {
 
   const from = Date.UTC(aroundYear - 1, 0, 1);
   const to = Date.UTC(aroundYear + 10, 0, 1);
-  const at = (t: number) => getTimezoneOffset(tz, new Date(t));
+  // Not the library's getTimezoneOffset: it takes the moment for a wall-clock
+  // time in `tz`, which is hours off around a change.
+  const at = (t: number) => {
+    const n = toLocalNaiveInTz(new Date(t), tz);
+    return (
+      Date.UTC(
+        n.getFullYear(),
+        n.getMonth(),
+        n.getDate(),
+        n.getHours(),
+        n.getMinutes(),
+      ) - t
+    );
+  };
   const first = at(from);
   const changes: { t: number; before: number; after: number }[] = [];
   // No zone changes twice within a week, so weekly steps find every change.
