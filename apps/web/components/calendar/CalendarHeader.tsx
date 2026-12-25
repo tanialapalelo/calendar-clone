@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   MenuIcon,
   SearchIcon,
+  XIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { UserMenu } from '@/components/auth/UserMenu';
@@ -25,8 +26,15 @@ function useDebounce<T>(value: T, delay: number): T {
   return debounced;
 }
 
-function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) {
-  const { onOpenEvent } = props;
+/** An all-day event has no time of day to show ("00:00" would be wrong). */
+export function formatSearchResultWhen(ev: CalendarEvent): string {
+  if (ev.allDay)
+    return `${format(new Date(`${(ev.startDate ?? ev.start).slice(0, 10)}T12:00:00`), 'MMM d, yyyy')} · All day`;
+  return format(new Date(ev.start), 'MMM d, yyyy · HH:mm');
+}
+
+function SearchBar(props: { onPick: (ev: CalendarEvent, rect: DOMRect) => void }) {
+  const { onPick } = props;
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CalendarEvent[]>([]);
   const [open, setOpen] = useState(false);
@@ -61,14 +69,16 @@ function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) 
 
   return (
     <div ref={containerRef} className="relative hidden sm:block">
-      <div className="flex items-center gap-2 rounded-full bg-gray-100 px-3 py-1.5 dark:bg-gray-800">
+      <div className="flex items-center gap-2 rounded-full bg-gray-100 px-3 py-1.5 focus-within:ring-2 focus-within:ring-[#0B57D0] dark:bg-gray-800">
         <SearchIcon size={15} className="shrink-0 text-gray-500" />
         <input
           type="search"
+          name="q"
+          autoComplete="off"
           aria-label="Search events"
           placeholder="Search events"
           value={query}
-          className="w-48 bg-transparent text-sm text-gray-700 placeholder-gray-400 outline-none dark:text-gray-200"
+          className="w-32 bg-transparent text-sm text-gray-700 placeholder-gray-400 outline-none lg:w-48 dark:text-gray-200"
           onChange={(e) => {
             const v = e.target.value;
             setQuery(v);
@@ -83,12 +93,15 @@ function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) 
           <button
             type="button"
             aria-label="Clear search"
+            className="shrink-0 rounded-full p-0.5 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700"
             onClick={() => {
               setQuery('');
               setResults([]);
               setOpen(false);
             }}
-          />
+          >
+            <XIcon size={14} aria-hidden="true" />
+          </button>
         )}
       </div>
 
@@ -105,7 +118,7 @@ function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) 
                 type="button"
                 className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-[var(--gcal-text-muted,#70757a)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] dark:text-gray-300 dark:hover:bg-gray-700"
                 onClick={(e) => {
-                  onOpenEvent(ev.id, e.currentTarget.getBoundingClientRect());
+                  onPick(ev, e.currentTarget.getBoundingClientRect());
                   setOpen(false);
                   setQuery('');
                 }}
@@ -118,9 +131,7 @@ function SearchBar(props: { onOpenEvent: (id: string, rect: DOMRect) => void }) 
                   <p className="truncate text-sm font-medium text-[var(--gcal-text-muted,#70757a)] hover:bg-[var(--gcal-bg-hover,#f1f3f4)] dark:text-gray-300 dark:hover:bg-gray-700">
                     {ev.title}
                   </p>
-                  <p className="text-xs text-gray-400">
-                    {format(new Date(ev.start), 'MMM d, yyyy · HH:mm')}
-                  </p>
+                  <p className="text-xs text-gray-400">{formatSearchResultWhen(ev)}</p>
                 </div>
               </button>
             ))}
@@ -142,7 +153,7 @@ export function CalendarHeader(props: {
   onExportCalendar?: () => void;
   onImportCalendar?: (file: File) => void;
   onToggleSidebar?: () => void;
-  onOpenEvent?: (id: string, rect: DOMRect) => void;
+  onPickSearchResult?: (ev: CalendarEvent, rect: DOMRect) => void;
   sidebarOpen?: boolean;
 }) {
   const {
@@ -156,7 +167,7 @@ export function CalendarHeader(props: {
     onExportCalendar,
     onImportCalendar,
     onToggleSidebar,
-    onOpenEvent,
+    onPickSearchResult,
     sidebarOpen = true,
   } = props;
   const titleIsPicker = !sidebarOpen;
@@ -198,9 +209,12 @@ export function CalendarHeader(props: {
 
   return (
     <>
-      <header className="flex items-center justify-between gap-2 px-3 py-2 text-xs sm:px-4 sm:py-3 md:text-base">
-        {/* Left: Hamburger + logo + Today + prev/next + title */}
-        <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+      <header className="flex flex-wrap items-center gap-x-1 gap-y-1 px-3 py-2 text-xs sm:flex-nowrap sm:justify-between sm:gap-2 sm:px-4 sm:py-3 md:text-base">
+        {/* Left: Hamburger + logo + Today + prev/next + title.
+            On a phone this group dissolves into the header row (display: contents)
+            so the title can drop to a row of its own instead of colliding with the
+            view switcher. */}
+        <div className="contents sm:flex sm:min-w-0 sm:items-center sm:gap-2">
           <button
             type="button"
             className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-gray-100 sm:h-10 sm:w-10 dark:hover:bg-gray-700"
@@ -215,7 +229,7 @@ export function CalendarHeader(props: {
             <span className="font-bold text-white">{format(new Date(), 'd')}</span>
           </div>
 
-          <span className="hidden font-medium text-gray-700 sm:inline dark:text-gray-300">
+          <span className="hidden font-medium text-gray-700 lg:inline dark:text-gray-300">
             Calendar
           </span>
 
@@ -253,7 +267,7 @@ export function CalendarHeader(props: {
               onClick={openPicker}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
-              className="group flex items-center gap-1 rounded-full px-0 py-1 hover:bg-gray-100 sm:px-2 dark:hover:bg-gray-700"
+              className="group order-last flex min-w-0 basis-full items-center gap-1 rounded-full px-0 py-1 hover:bg-gray-100 sm:order-none sm:basis-auto sm:px-2 dark:hover:bg-gray-700"
             >
               <span className="truncate font-semibold text-gray-900 dark:text-gray-100">
                 {title}
@@ -264,15 +278,15 @@ export function CalendarHeader(props: {
               />
             </button>
           ) : (
-            <span className="truncate px-2 py-1 font-semibold text-gray-900 dark:text-gray-100">
+            <span className="order-last min-w-0 basis-full truncate px-0 py-1 font-semibold text-gray-900 sm:order-none sm:basis-auto sm:px-2 dark:text-gray-100">
               {title}
             </span>
           )}
         </div>
 
         {/* Right: Search + ViewSwitcher + Settings + UserMenu */}
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {onOpenEvent && <SearchBar onOpenEvent={onOpenEvent} />}
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0 sm:gap-2">
+          {onPickSearchResult && <SearchBar onPick={onPickSearchResult} />}
 
           <ViewSwitcher view={view} onChange={onChangeView} />
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/lib/api/client';
 import { ApiError } from '@/lib/api/client';
+import { reconcileVisibility } from './visibility';
 
 export type ApiCalendar = {
   id: string;
@@ -27,24 +28,30 @@ export function getCalendarColor(cal: ApiCalendar, index: number): string {
 
 export function useCalendarsApi() {
   const [calendars, setCalendars] = useState<ApiCalendar[]>([]);
-  const [visibleCalendarIds, setVisibleCalendarIds] = useState<Set<string>>(new Set());
+  const [visibility, setVisibility] = useState<{ visible: Set<string>; known: Set<string> }>({
+    visible: new Set(),
+    known: new Set(),
+  });
   const [loading, setLoading] = useState(true);
+  // True once the list has been fetched at least once. Until then "nothing is
+  // visible" only means nothing has loaded, so callers must not filter by it.
+  const [loaded, setLoaded] = useState(false);
+  const visibleCalendarIds = visibility.visible;
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const data = await apiFetch<ApiCalendar[]>('/v1/calendars');
       setCalendars(data);
-      // Only initialise visibility on first load (don't reset user toggles on re-fetch)
-      setVisibleCalendarIds((prev) => {
-        if (prev.size === 0) return new Set(data.map((c) => c.id));
-        // Ensure any newly created calendar is visible by default
-        const next = new Set(prev);
-        data.forEach((c) => {
-          if (!prev.has(c.id)) next.add(c.id);
-        });
-        return next;
-      });
+      // New calendars start visible; the user's choices survive a re-fetch.
+      setVisibility((prev) =>
+        reconcileVisibility(
+          prev.visible,
+          prev.known,
+          data.map((c) => c.id),
+        ),
+      );
+      setLoaded(true);
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
         console.error('[useCalendarsApi] fetch failed:', err);
@@ -61,11 +68,11 @@ export function useCalendarsApi() {
   }, [refresh]);
 
   const toggleCalendar = useCallback((id: string) => {
-    setVisibleCalendarIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+    setVisibility((prev) => {
+      const visible = new Set(prev.visible);
+      if (visible.has(id)) visible.delete(id);
+      else visible.add(id);
+      return { ...prev, visible };
     });
   }, []);
 
@@ -96,11 +103,6 @@ export function useCalendarsApi() {
       await apiFetch<void>(`/v1/calendars/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
-      setVisibleCalendarIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
       await refresh();
     },
     [refresh],
@@ -110,6 +112,7 @@ export function useCalendarsApi() {
     () => ({
       calendars,
       visibleCalendarIds,
+      loaded,
       loading,
       refresh,
       toggleCalendar,
@@ -120,6 +123,7 @@ export function useCalendarsApi() {
     [
       calendars,
       visibleCalendarIds,
+      loaded,
       loading,
       refresh,
       toggleCalendar,

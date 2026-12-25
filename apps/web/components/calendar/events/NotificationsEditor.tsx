@@ -13,10 +13,7 @@ export default function NotificationsEditor(props: {
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : String(Date.now());
-    onChange([
-      ...value,
-      { id, method: 'notification', amount: 30, unit: 'minutes', anchor: 'start' },
-    ]);
+    onChange([...value, { id, method: 'email', amount: 30, unit: 'minutes', anchor: 'start' }]);
   }, [value, onChange]);
 
   const update = useCallback(
@@ -36,26 +33,31 @@ export default function NotificationsEditor(props: {
   return (
     <div>
       {value.map((n) => (
-        <div key={n.id} className="mb-2 flex items-center gap-2">
+        <div key={n.id} className="mb-2 flex flex-wrap items-center gap-2">
           <select
             value={n.method}
+            aria-label="Reminder type"
             onChange={(e) => update(n.id, { method: e.target.value as NotificationItem['method'] })}
             className="rounded-md bg-gray-100 p-2 text-sm"
           >
-            <option value="notification">Notification</option>
             <option value="email">Email</option>
+            {/* Only email reminders are sent. A popup one can still exist on an
+                older event, so show it as what it is rather than as a blank. */}
+            {n.method !== 'email' && <option value={n.method}>Popup (not delivered)</option>}
           </select>
 
           <input
             type="number"
             min={1}
             value={n.amount}
+            aria-label="Reminder amount"
             onChange={(e) => update(n.id, { amount: Number(e.target.value) })}
             className="w-16 rounded border px-2 py-1 text-sm"
           />
 
           <select
             value={n.unit}
+            aria-label="Reminder unit"
             onChange={(e) => update(n.id, { unit: e.target.value as NotificationItem['unit'] })}
             className="rounded-md bg-gray-100 p-2 text-sm"
           >
@@ -70,6 +72,7 @@ export default function NotificationsEditor(props: {
             onChange={(e) => update(n.id, { anchor: e.target.value as NotificationItem['anchor'] })}
             className="rounded-md bg-gray-100 p-2 text-sm"
             title="Anchor"
+            aria-label="Reminder relative to"
           >
             <option value="start">before start</option>
             <option value="end">before end</option>
@@ -82,8 +85,6 @@ export default function NotificationsEditor(props: {
           >
             ✕
           </button>
-
-          <div className="text-xs text-gray-500">{n.method === 'email' ? 'email' : 'popup'}</div>
         </div>
       ))}
 

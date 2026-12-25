@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { allowedOrigins, trustProxyHops } from './common/config/urls';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { NoNullBytesPipe } from './common/pipes/no-null-bytes.pipe';
 import { originCheck } from './common/security/origin-check.middleware';
 
 /**
@@ -35,6 +36,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.use(originCheck(allowedOrigins()));
 
   app.useGlobalPipes(
+    new NoNullBytesPipe(),
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,

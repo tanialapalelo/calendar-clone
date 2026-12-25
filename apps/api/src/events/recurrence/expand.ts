@@ -8,7 +8,12 @@ import {
   naiveFromDateColumn,
   toLocalNaiveInTz,
 } from './date-utils';
-import { buildFloatingRule, generateAfterExclusive } from './rule';
+import type { RRule } from 'rrule';
+import {
+  buildFloatingRule,
+  generateAfterExclusive,
+  isRuleOccurrence,
+} from './rule';
 import { applyExceptionToInstance } from './exceptions';
 import { exceptionKey, makeInstanceId } from './instance-id';
 
@@ -47,6 +52,36 @@ export function masterToInstance(ev: EventRow): EventInstance {
     originalStartAt: null,
     isRecurringInstance: false,
   };
+}
+
+type Occurrence = { utc: Date; naive: Date };
+
+/**
+ * The occurrences to build instances for: the ones the rule walk found, plus
+ * the ones an exception moved here from a date outside the walked range, which
+ * the walk cannot reach. An exception only counts when the rule really
+ * produces its original start, so rows left behind by an edited or truncated
+ * series stay inert.
+ */
+function withMovedOccurrences(
+  generated: Occurrence[],
+  ev: EventRow,
+  exceptionMap: Map<string, ExceptionRow>,
+  rule: RRule,
+  naiveOf: (utc: Date) => Date,
+): Occurrence[] {
+  const byTime = new Map<number, Occurrence>();
+  for (const occ of generated) byTime.set(occ.utc.getTime(), occ);
+  for (const ex of exceptionMap.values()) {
+    if (ex.eventId !== ev.id || ex.cancelled) continue;
+    const t = ex.originalStartAt.getTime();
+    if (byTime.has(t)) continue;
+    const naive = naiveOf(ex.originalStartAt);
+    if (isRuleOccurrence(rule, naive)) {
+      byTime.set(t, { utc: ex.originalStartAt, naive });
+    }
+  }
+  return [...byTime.values()].sort((a, b) => a.utc.getTime() - b.utc.getTime());
 }
 
 /**
@@ -130,7 +165,12 @@ export function expandRecurringMaster(
       );
 
       const rule = buildFloatingRule(ruleOnly, masterStartNaive);
-      const fromNaive = localMidnightNaiveFromUtcInstant(from, tz);
+      // Start the walk early enough that a multi-day occurrence that began
+      // before the window, but is still running in it, is not missed.
+      const fromNaive = addDays(
+        localMidnightNaiveFromUtcInstant(from, tz),
+        -(masterDurationDays - 1),
+      );
       // For all-day expansions treat the query `to` bound as inclusive of the
       // local calendar date at the `to` midnight. This ensures weekday-only
       // rules with COUNT that fall on the `to` date are included in the window
@@ -167,15 +207,17 @@ export function expandRecurringMaster(
         max: MAX_OCCURRENCES,
       });
 
-      for (const occStartNaive of occNaive) {
+      const occurrences = withMovedOccurrences(
+        occNaive.map((naive) => ({ naive, utc: fromZonedTime(naive, tz) })),
+        ev,
+        exceptionMap,
+        rule,
+        (utc) => localMidnightNaiveFromUtcInstant(utc, tz),
+      );
+
+      for (const { naive: occStartNaive, utc: occStartUtc } of occurrences) {
         const occEndNaiveExclusive = addDays(occStartNaive, masterDurationDays);
-        const occStartUtc = fromZonedTime(occStartNaive, tz);
         const occEndUtc = fromZonedTime(occEndNaiveExclusive, tz);
-        // For all-day events we treat an occurrence that starts exactly at the
-        // query `to` instant as inside the requested window (tests and UI
-        // expect the date-only `to` bound to be inclusive of that local day).
-        // Keep strict >= for timed events elsewhere.
-        if (occEndUtc <= from || occStartUtc > to) continue;
 
         const occStartDateCol = dateOnlyFromInstantInTz(occStartUtc, tz);
         const occEndDateCol = addDays(occStartDateCol, masterDurationDays);
@@ -204,13 +246,24 @@ export function expandRecurringMaster(
         // to the master's title so tests and consumers don't receive undefined.
         if (applied && typeof applied.title === 'undefined')
           applied.title = ev.title;
-        if (applied) out.push(applied);
+        // Judge the window by where the occurrence ended up (an exception may
+        // have moved it), not where it started. For all-day events an
+        // occurrence that starts exactly at the query `to` instant counts as
+        // inside the window (tests and UI expect the date-only `to` bound to
+        // be inclusive of that local day). Timed events use a strict bound.
+        if (applied && applied.endAt > from && applied.startAt <= to)
+          out.push(applied);
       }
     } else {
       // ── timed: iterate the rule in event-local time so weekdays don't drift in UTC
       const masterStartNaive = toLocalNaiveInTz(ev.startAt, tz);
       const rule = buildFloatingRule(ruleOnly, masterStartNaive);
-      const fromNaive = toLocalNaiveInTz(from, tz);
+      // Start the walk one duration early so an occurrence that began before
+      // the window, but is still running in it, is not missed.
+      const fromNaive = toLocalNaiveInTz(
+        new Date(from.getTime() - durationMs),
+        tz,
+      );
       const toNaive = toLocalNaiveInTz(to, tz);
 
       const occNaive = generateAfterExclusive({
@@ -219,11 +272,16 @@ export function expandRecurringMaster(
         toNaive,
         max: MAX_OCCURRENCES,
       });
+      const occurrences = withMovedOccurrences(
+        occNaive.map((naive) => ({ naive, utc: fromZonedTime(naive, tz) })),
+        ev,
+        exceptionMap,
+        rule,
+        (utc) => toLocalNaiveInTz(utc, tz),
+      );
 
-      for (const occStartNaive of occNaive) {
-        const occStartUtc = fromZonedTime(occStartNaive, tz);
+      for (const { utc: occStartUtc } of occurrences) {
         const occEndUtc = new Date(occStartUtc.getTime() + durationMs);
-        if (occEndUtc <= from || occStartUtc >= to) continue;
 
         const originalStartAt = occStartUtc.toISOString();
 
@@ -247,7 +305,9 @@ export function expandRecurringMaster(
           : instance;
         if (applied && typeof applied.title === 'undefined')
           applied.title = ev.title;
-        if (applied) out.push(applied);
+        // Judge the window by where the occurrence ended up, not where it started.
+        if (applied && applied.endAt > from && applied.startAt < to)
+          out.push(applied);
       }
     }
   } catch {
@@ -261,7 +321,12 @@ export function expandRecurringMaster(
   // after that instant (some rrule parsing edge-cases can produce an extra
   // occurrence; this ensures consistency with the explicit UNTIL value).
   if (untilUtc) {
-    return out.filter((inst) => inst.startAt.getTime() <= untilUtc.getTime());
+    return out.filter((inst) => {
+      const original = inst.originalStartAt
+        ? new Date(inst.originalStartAt)
+        : inst.startAt;
+      return original.getTime() <= untilUtc.getTime();
+    });
   }
 
   return out;

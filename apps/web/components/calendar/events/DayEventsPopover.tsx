@@ -6,6 +6,7 @@ import { XIcon } from 'lucide-react';
 import { compareEventsInDayBucket, isCrossDayTimedEventOnCalendar } from '@/lib/events/day';
 import { getEventRangeMs } from '@/lib/events/range';
 import { resolveRsvpVisuals } from '@/components/calendar/events/rsvpVisuals';
+import { dayPopoverPlacement } from './day-popover-position';
 
 type Props = {
   open: boolean;
@@ -16,10 +17,6 @@ type Props = {
   onPickEvent: (eventId: string, rect: DOMRect) => void;
   disableOutsideClose?: boolean;
 };
-
-function clamp(n: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, n));
-}
 
 export function DayEventsPopover({
   open,
@@ -57,20 +54,10 @@ export function DayEventsPopover({
 
   const position = useMemo(() => {
     if (!anchorRect) return null;
-
-    const W = 320;
-    const H = 320;
-    const GAP = 10;
-
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    const preferredLeft = anchorRect.right + GAP;
-    const canFitRight = preferredLeft + W <= vw - 8;
-    const left = canFitRight ? preferredLeft : anchorRect.left - GAP - W;
-
-    const top = clamp(anchorRect.top, 8, vh - H - 8);
-    return { left: Math.max(8, left), top };
+    return dayPopoverPlacement(anchorRect, {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
   }, [anchorRect]);
 
   const dayStart = date ? startOfDay(date) : null;
@@ -97,15 +84,18 @@ export function DayEventsPopover({
     <div className="fixed inset-0 z-[55]">
       <div
         ref={popoverRef}
-        className={[
-          'fixed rounded-xl bg-[#f8fafd] p-1 text-gray-900 shadow-2xl ring-1 ring-gray-900/5 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-100/5',
-          'w-[calc(100vw-2rem)] max-w-[260px] sm:w-[250px]',
-        ].join(' ')}
-        style={{ left: '50%', transform: 'translateX(-50%)', top: position.top }}
+        className="fixed flex flex-col rounded-xl bg-[#f8fafd] p-1 text-gray-900 shadow-2xl ring-1 ring-gray-900/5 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-100/5"
+        style={{
+          left: position.left,
+          top: position.top,
+          width: position.width,
+          maxHeight: position.maxHeight,
+        }}
         role="dialog"
         aria-modal="true"
+        aria-label={`Events on ${format(date, 'EEEE, MMMM d')}`}
       >
-        <div className="max-h-fit overflow-auto px-2 py-2">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           <div className="flex w-full items-center justify-between px-3 pb-2">
             <div className="mx-auto flex w-fit flex-col items-center justify-center text-gray-700 dark:text-white">
               <span className="uppercase">{format(date, 'EEE')}</span>
@@ -115,8 +105,13 @@ export function DayEventsPopover({
                 {format(date, 'd')}
               </span>
             </div>
-            <button type="button" onClick={onClose} className="rounded-full p-1 hover:bg-gray-700">
-              <XIcon size={16} />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="rounded-full p-1 hover:bg-gray-200 dark:hover:bg-gray-700"
+            >
+              <XIcon size={16} aria-hidden="true" />
             </button>
           </div>
 

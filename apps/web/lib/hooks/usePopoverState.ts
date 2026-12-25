@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { addDays, startOfDay } from 'date-fns';
+import { eventsForDay } from '@/lib/events/day';
 
 // ---------------------------------------------------------------------------
 // Hook
@@ -38,13 +38,8 @@ export function usePopoverState(events: CalendarEvent[]) {
   // ── Derived: events for the day overflow popover ───────────────────────────
   const dayPopoverEvents = useMemo(() => {
     if (!dayPopoverDate) return [];
-    const dayStart = startOfDay(dayPopoverDate).getTime();
-    const dayEnd = addDays(startOfDay(dayPopoverDate), 1).getTime();
-    return events.filter((e) => {
-      const start = new Date(e.start).getTime();
-      const end = new Date(e.end).getTime();
-      return end > dayStart && start < dayEnd;
-    });
+    // By each event's own dates for all-day events, as the views do.
+    return eventsForDay(events, dayPopoverDate);
   }, [events, dayPopoverDate]);
 
   // ── Actions ────────────────────────────────────────────────────────────────

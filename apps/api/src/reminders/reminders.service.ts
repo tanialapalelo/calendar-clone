@@ -93,7 +93,9 @@ export class RemindersService implements BeforeApplicationShutdown {
   ): Promise<void> {
     const where: Prisma.EventWhereInput = {
       recurrenceRule: null,
-      startAt: { gte: now, lte: new Date(now.getTime() + LOOKAHEAD_MS) },
+      // Not over yet (a reminder can be anchored to the end) and not too far off.
+      endAt: { gte: now },
+      startAt: { lte: new Date(now.getTime() + LOOKAHEAD_MS) },
       notifications: { not: Prisma.DbNull },
       calendar: { owner: { isDemo: false } },
     };

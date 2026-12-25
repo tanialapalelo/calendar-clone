@@ -1,10 +1,12 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { parseISO } from 'date-fns';
+import { useEffect, useMemo, useState } from 'react';
 import { EventFullscreenForm } from '@/components/calendar/events/forms/EventFullscreenForm';
 import { createEvent, GuestInput, normalizeRuleOnly } from '@/lib/api/events';
 import { ApiError } from '@/lib/api/client';
+import { parseIsoDateOrToday } from '@/lib/date';
+import { clearEventDraft, peekEventDraft, type EventDraft } from '@/lib/events/draft';
 import { useToast } from '@/components/ui/Toast';
 
 export default function NewEventClient() {
@@ -12,8 +14,19 @@ export default function NewEventClient() {
   const searchParams = useSearchParams();
   const { showToast } = useToast();
 
+  // What was typed in the compact dialog before "More options". Read after
+  // mount (sessionStorage does not exist on the server); `undefined` means not
+  // read yet, so the form is not first shown empty and then replaced.
+  const [draft, setDraft] = useState<EventDraft | null | undefined>(undefined);
+  useEffect(() => {
+    // One-time read of browser-only storage after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDraft(peekEventDraft());
+  }, []);
+
   const dateParam = searchParams?.get('date') ?? undefined;
-  const initialDate = dateParam ? parseISO(`${dateParam}T00:00:00`) : new Date();
+  // A missing or invalid ?date= means today. Memoised so the form's key stays put.
+  const initialDate = useMemo(() => parseIsoDateOrToday(dateParam ?? null), [dateParam]);
 
   // Type guard to assert the UI's guests value matches the GuestInput[] shape
   function isGuestInputArray(x: unknown): x is Array<GuestInput> {
@@ -63,6 +76,7 @@ export default function NewEventClient() {
       });
 
       // Success — go back to the calendar
+      clearEventDraft();
       showToast('Event created', 'success');
       router.push('/');
       return true;
@@ -77,14 +91,19 @@ export default function NewEventClient() {
     }
   };
 
+  if (draft === undefined) return null;
+
   return (
     <EventFullscreenForm
       key={initialDate.toISOString()}
       initialDate={initialDate}
-      onClose={() => router.push('/')}
-      onCreate={(evt) => {
-        void handleCreate(evt);
+      draft={draft}
+      onClose={() => {
+        clearEventDraft();
+        router.push('/');
       }}
+      // Return the promise: the form keeps Save disabled until it settles.
+      onCreate={handleCreate}
     />
   );
 }

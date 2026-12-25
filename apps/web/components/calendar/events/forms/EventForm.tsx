@@ -1,5 +1,8 @@
 'use client';
 
+import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
+import { saveEventDraft } from '@/lib/events/draft';
+import { allDayEndsBeforeStart } from '@/lib/events/all-day';
 import { addDays, addMinutes, format, parseISO } from 'date-fns';
 import { KeyboardEvent, useMemo, useState } from 'react';
 import { toLocalDateTimeInputValue } from '@/lib/date';
@@ -66,7 +69,8 @@ type Props = {
   calendars?: ApiCalendar[];
   onClose: () => void;
   // accept full CalendarEvent shape (guests may be strings or objects with permissions)
-  onCreate: (event: CalendarEvent) => void;
+  // Return the request's promise so Save stays disabled until it settles.
+  onCreate: (event: CalendarEvent) => void | Promise<unknown>;
 };
 
 export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) {
@@ -97,6 +101,7 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     : toLocalDateTimeInputValue(defaultEnd);
 
   const [title, setTitle] = useState('');
+  const [saving, setSaving] = useState(false);
   const [start, setStart] = useState(initialStartInput);
   const [end, setEnd] = useState(initialEndInput);
   const [showTime, setShowTime] = useState(initialHasTime);
@@ -129,6 +134,10 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
   }
 
   const validateBeforeSubmit = () => {
+    if (allDay && allDayEndsBeforeStart(start, end)) {
+      setSubmitError('The last day cannot be before the first day');
+      return false;
+    }
     // For timed events ensure end > start
     if (!allDay) {
       const s = new Date(start).getTime();
@@ -142,8 +151,8 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     return true;
   };
 
-  const submit = () => {
-    if (!validateBeforeSubmit()) return;
+  const submit = async () => {
+    if (saving || !validateBeforeSubmit()) return;
 
     // Normalize guests to the API-friendly shape (string or {email, permissions})
     const mappedGuests = normalizeGuests(guests, guestPermissions);
@@ -151,7 +160,7 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     const payload: CalendarEvent = {
       id: crypto.randomUUID(),
       calendarId: calendarId,
-      title,
+      title: titleForSave(title),
       allDay,
       guests: mappedGuests,
       // compact form: we only have a plain location string and a minimal set of fields
@@ -203,7 +212,12 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
     // transient flag to request meeting generation
     payload.addMeeting = addMeeting || undefined;
 
-    onCreate(payload);
+    setSaving(true);
+    try {
+      await onCreate(payload);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const addGuest = () => {
@@ -251,6 +265,8 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
   const onMoreOptions = () => {
     // navigate to full editor and pass initial date as YYYY-MM-DD
     const dateStr = format(initialDate, 'yyyy-MM-dd');
+    // Carry what was already typed over to the full editor.
+    saveEventDraft({ title, start, end, allDay, guests, location, calendarId });
     // close modal then navigate
     onClose();
     router.push(`/events/new?date=${encodeURIComponent(dateStr)}`);
@@ -264,6 +280,7 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
           className="w-full rounded border px-3 py-2 text-sm"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={MAX_TITLE_LENGTH}
           placeholder="Add title"
           autoFocus
         />
@@ -433,8 +450,10 @@ export function EventForm({ initialDate, calendars, onClose, onCreate }: Props) 
         </button>
         <button
           type="button"
-          className="rounded-3xl bg-[#0B57D0] px-4 py-2 text-sm text-white hover:bg-[#044dc2]"
-          onClick={submit}
+          className="rounded-3xl bg-[#0B57D0] px-4 py-2 text-sm text-white hover:bg-[#044dc2] disabled:opacity-60"
+          onClick={() => void submit()}
+          disabled={saving}
+          aria-busy={saving}
         >
           Save
         </button>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { addDays, addMonths, addWeeks, addYears } from 'date-fns';
 
@@ -9,7 +9,9 @@ import { CreateEventModal } from '@/components/calendar/events/CreateEventModal'
 import { DayEventsPopover } from '@/components/calendar/events/DayEventsPopover';
 import { EventPopover } from '@/components/calendar/events/EventPopover';
 
-import { exportEventsToICS, importEventsFromICS } from '@/lib/events/ical';
+import { exportEventsToICS, parseICS } from '@/lib/events/ical';
+import { collectEventsForExport } from '@/lib/events/export';
+import { getEvent, listEvents } from '@/lib/api/events';
 import { useEventsApi } from '@/lib/events/useEventsApi';
 import { useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
 import { useCalendarNavigation } from '@/lib/hooks/useCalendarNavigation';
@@ -39,6 +41,7 @@ export default function CalendarPageClient() {
   const {
     calendars,
     visibleCalendarIds,
+    loaded: calendarsLoaded,
     toggleCalendar,
     createCalendar,
     updateCalendar,
@@ -53,18 +56,26 @@ export default function CalendarPageClient() {
     updateEvent,
     removeEvent,
     unauthorized,
+    loadFailed,
+    refresh: refreshEvents,
     loading,
     mutating,
   } = useEventsApi(range);
 
-  // True after 6 s of initial loading — signals a likely Render cold-start.
+  // True after 6 s of initial loading: a slow connection or a restarting server.
   const isApiSlow = useSlowConnection(loading);
 
   // ── Filter events by visible calendars ─────────────────────────────────────
+  const isCalendarVisible = useCallback(
+    (ev: CalendarEvent) =>
+      !calendarsLoaded || !ev.calendarId || visibleCalendarIds.has(ev.calendarId),
+    [calendarsLoaded, visibleCalendarIds],
+  );
   const visibleEvents = useMemo(() => {
-    if (visibleCalendarIds.size === 0) return events;
-    return events.filter((ev) => !ev.calendarId || visibleCalendarIds.has(ev.calendarId));
-  }, [events, visibleCalendarIds]);
+    // Until the calendars have loaded nothing is "visible" yet; show everything
+    // rather than an empty grid. After that an empty set means all are hidden.
+    return events.filter(isCalendarVisible);
+  }, [events, isCalendarVisible]);
 
   // ── Popover state ──────────────────────────────────────────────────────────
   const {
@@ -81,6 +92,14 @@ export default function CalendarPageClient() {
     openDayPopover,
     closeDayPopover,
   } = usePopoverState(visibleEvents);
+
+  // A search result can be anywhere in time. If it is on screen, open it; if
+  // not, go to its day, where it can be opened.
+  const handlePickSearchResult = (ev: CalendarEvent, rect: DOMRect) => {
+    const loaded = events.some((e) => e.id === ev.id || e.recurringEventId === ev.id);
+    if (loaded) openEventPopover(ev.id, rect);
+    else navigate({ date: new Date(ev.start) });
+  };
 
   // ── Create modal ───────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
@@ -118,29 +137,54 @@ export default function CalendarPageClient() {
   }, [unauthorized, router]);
 
   // ── Export / Import ────────────────────────────────────────────────────────
-  const handleExportCalendar = () => {
-    const ics = exportEventsToICS(visibleEvents);
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'calendar.ics';
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportCalendar = async () => {
+    try {
+      const { events: toExport, failedSeries } = await collectEventsForExport({
+        list: listEvents,
+        get: getEvent,
+        isVisible: isCalendarVisible,
+      });
+      if (toExport.length === 0) {
+        showToast('There are no events to export', 'info');
+        return;
+      }
+      const ics = exportEventsToICS(toExport);
+      const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'calendar.ics';
+      a.click();
+      URL.revokeObjectURL(url);
+      if (failedSeries > 0)
+        showToast(`${failedSeries} repeating event(s) could not be exported`, 'error');
+    } catch (err) {
+      console.error('[handleExportCalendar]', err);
+      showToast('Failed to export calendar', 'error');
+    }
   };
 
   const handleImportCalendar = async (file: File) => {
     try {
       const text = await file.text();
-      const imported = importEventsFromICS(text);
+      const { events: imported, skipped } = parseICS(text);
       if (imported.length === 0) {
-        showToast('No events found in file', 'info');
+        showToast(
+          skipped > 0
+            ? `None of the ${skipped} event(s) in the file could be read`
+            : 'No events found in file',
+          skipped > 0 ? 'error' : 'info',
+        );
         return;
       }
       // importEvents creates all events then does a single refresh — no per-event skeleton flash
       const failed = await importEvents(imported);
-      if (failed > 0)
-        showToast(`${failed} of ${imported.length} event(s) failed to import`, 'error');
+      const notImported = failed + skipped;
+      if (notImported > 0)
+        showToast(
+          `Imported ${imported.length - failed} event(s). ${notImported} could not be imported.`,
+          'error',
+        );
       else showToast(`Imported ${imported.length} event(s)`, 'success');
     } catch (err) {
       console.error('[handleImportCalendar]', err);
@@ -186,10 +230,25 @@ export default function CalendarPageClient() {
         <div className="fixed top-0 left-0 z-[100] h-0.5 w-full animate-pulse bg-[#0B57D0]" />
       )}
 
-      {/* Warm-up banner: shown when the API takes > 6 s to respond.
-          Render free tier cold-starts take 30–90 s. Without this, users
-          see a silent skeleton and may assume the app is broken. */}
-      {isApiSlow && (
+      {/* Slow-load banner: shown when the API takes > 6 s to respond, so a long
+          wait on a slow connection or a restarting server is not a silent
+          skeleton that looks broken. */}
+      {loadFailed && !loading && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-[90] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+        >
+          <span>We could not load your events.</span>
+          <button
+            type="button"
+            className="rounded-full border border-red-300 px-3 py-1 font-semibold hover:bg-red-100 dark:border-red-800 dark:hover:bg-red-900"
+            onClick={() => void refreshEvents()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {isApiSlow && !loadFailed && (
         <div
           role="status"
           aria-live="polite"
@@ -215,7 +274,7 @@ export default function CalendarPageClient() {
               d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 100 16v-4l-3 3 3 3v-4a8 8 0 01-8-8z"
             />
           </svg>
-          <span>API is starting up — this takes up to 60 s on the free tier. Hang tight!</span>
+          <span>Still loading your calendar. This is taking longer than usual.</span>
         </div>
       )}
       <CalendarShell
@@ -234,6 +293,7 @@ export default function CalendarPageClient() {
         onNavigate={navigate}
         onCreateEvent={openCreateForDate}
         onOpenEvent={openEventPopover}
+        onPickSearchResult={handlePickSearchResult}
         onOpenDayPopover={openDayPopover}
         onExportCalendar={handleExportCalendar}
         onImportCalendar={handleImportCalendar}

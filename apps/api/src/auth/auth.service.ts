@@ -88,7 +88,7 @@ export class AuthService {
    * calendar and some sample events. Nothing is shared between visitors, the
    * address is unroutable, and the nightly wipe removes it.
    */
-  async createDemoSession() {
+  async createDemoSession(timeZone = 'UTC') {
     const email = `demo-${randomBytes(9).toString('hex')}@${DEMO_EMAIL_DOMAIN}`;
     const now = new Date();
 
@@ -102,14 +102,14 @@ export class AuthService {
             name: 'Personal',
             color: '#0B57D0',
             events: {
-              create: demoEvents(now).map((e) => ({
+              create: demoEvents(now, timeZone).map((e) => ({
                 title: e.title,
                 startAt: e.startAt,
                 endAt: e.endAt,
                 allDay: false,
                 color: e.color,
                 location: e.location,
-                timeZone: 'UTC',
+                timeZone,
               })),
             },
           },

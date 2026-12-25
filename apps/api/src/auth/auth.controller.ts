@@ -20,6 +20,7 @@ import { AuthService } from './auth.service';
 import { JwtCookieGuard } from './jwt-cookie.guard';
 import type { AuthUser } from './auth.types';
 import { DeleteAccountDto } from './dto/delete-account.dto';
+import { DemoDto } from './dto/demo.dto';
 import {
   DEMO_SESSION_TTL_MS,
   SESSION_TTL_MS,
@@ -138,7 +139,10 @@ export class AuthController {
   @Post('demo')
   @HttpCode(200)
   @Throttle({ default: { limit: 5, ttl: HOUR_MS } })
-  async demoLogin(@Res({ passthrough: true }) res: Response) {
+  async demoLogin(
+    @Body() dto: DemoDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const perHour = intFromEnv('DEMO_MAX_PER_HOUR', 120);
     const maxActive = intFromEnv('DEMO_MAX_ACTIVE', 500);
 
@@ -153,7 +157,7 @@ export class AuthController {
       );
     }
 
-    const { jwt } = await this.auth.createDemoSession();
+    const { jwt } = await this.auth.createDemoSession(dto.timeZone);
     res.cookie(
       sessionCookieName(),
       jwt,

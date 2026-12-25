@@ -6,6 +6,7 @@ import type { ApiCalendar } from '@/lib/calendars/useCalendarsApi';
 import { CALENDAR_COLORS, getCalendarColor } from '@/lib/calendars/useCalendarsApi';
 import { DatePickerCore } from '@/components/calendar/DatePickerCore';
 import { CreateMenu } from '@/components/calendar/CreateMenu';
+import { useToast } from '@/components/ui/Toast';
 
 // ---------------------------------------------------------------------------
 // CalendarContextMenu — "…" menu per calendar
@@ -72,6 +73,17 @@ function CalendarContextMenu(props: {
   );
 }
 
+/** Escape closes a modal. */
+function useEscape(onClose: () => void) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+}
+
 // ---------------------------------------------------------------------------
 // RenameCalendarModal
 // ---------------------------------------------------------------------------
@@ -81,13 +93,22 @@ function RenameCalendarModal(props: {
   onClose: () => void;
 }) {
   const { calendar, onSave, onClose } = props;
+  useEscape(onClose);
   const [name, setName] = useState(calendar.name);
   const [color, setColor] = useState(calendar.color ?? '#039BE5');
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40">
-      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-gray-800">
-        <h2 className="mb-4 text-sm font-semibold text-gray-800 dark:text-gray-100">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-calendar-title"
+        className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-gray-800"
+      >
+        <h2
+          id="edit-calendar-title"
+          className="mb-4 text-sm font-semibold text-gray-800 dark:text-gray-100"
+        >
           Edit calendar
         </h2>
         <input
@@ -143,13 +164,22 @@ function NewCalendarModal(props: {
   onClose: () => void;
 }) {
   const { onSave, onClose } = props;
+  useEscape(onClose);
   const [name, setName] = useState('');
   const [color, setColor] = useState('#039BE5');
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40">
-      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-gray-800">
-        <h2 className="mb-4 text-sm font-semibold text-gray-800 dark:text-gray-100">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-calendar-title"
+        className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-gray-800"
+      >
+        <h2
+          id="new-calendar-title"
+          className="mb-4 text-sm font-semibold text-gray-800 dark:text-gray-100"
+        >
           New calendar
         </h2>
         <input
@@ -230,9 +260,15 @@ export function Sidebar(props: {
   const [newCalOpen, setNewCalOpen] = useState(false);
   const [renamingCal, setRenamingCal] = useState<ApiCalendar | null>(null);
 
+  const { showToast } = useToast();
   const handleDelete = async (cal: ApiCalendar) => {
-    if (confirm(`Delete calendar "${cal.name}" and all its events? This cannot be undone.`)) {
+    if (!confirm(`Delete calendar "${cal.name}" and all its events? This cannot be undone.`))
+      return;
+    try {
       await onDeleteCalendar(cal.id);
+    } catch {
+      // Without this the click did nothing and said nothing.
+      showToast(`Could not delete "${cal.name}". Try again.`, 'error');
     }
   };
 

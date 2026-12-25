@@ -1,5 +1,7 @@
 'use client';
 
+import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
+import type { EventDraft } from '@/lib/events/draft';
 import { addDays, format, isValid, parseISO, subDays } from 'date-fns';
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { startOfDayDefaultHour, toLocalDateTimeInputValue } from '@/lib/date';
@@ -31,6 +33,7 @@ import RecurrencePicker from '@/components/calendar/events/RecurrencePicker';
 import ColorPicker from '@/components/calendar/events/ColorPicker';
 import { GuestInput } from '@/lib/api/events';
 import { useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
+import { allDayEndsBeforeStart } from '@/lib/events/all-day';
 
 type GuestEntry = string | { email: string; permissions?: string[] };
 
@@ -64,6 +67,8 @@ type Props = {
   onCreate?: (event: CalendarEvent) => void | Promise<unknown>;
   onSave?: (event: CalendarEvent) => void | Promise<unknown>;
   onDelete?: (id: string) => void | Promise<unknown>;
+  /** A half-filled event carried over from the compact dialog (new events only). */
+  draft?: EventDraft | null;
 };
 
 export function EventFullscreenForm({
@@ -73,6 +78,7 @@ export function EventFullscreenForm({
   onCreate,
   onSave,
   onDelete,
+  draft,
 }: Props) {
   const initialValues = useMemo(() => {
     if (event) {
@@ -193,6 +199,20 @@ export function EventFullscreenForm({
     const s = startOfDayDefaultHour(new Date(initialDate));
     const e = startOfDayDefaultHour(new Date(initialDate));
 
+    const fromDraft = draft
+      ? {
+          title: draft.title,
+          // The form keeps all-day values as a date at midnight.
+          start: draft.start.length === 10 ? `${draft.start}T00:00` : draft.start,
+          end: draft.end.length === 10 ? `${draft.end}T00:00` : draft.end,
+          allDay: draft.allDay,
+          showTime: !draft.allDay,
+          guests: draft.guests as GuestEntry[],
+          location: draft.location,
+          calendarId: draft.calendarId,
+        }
+      : null;
+
     return {
       title: '',
       start: toLocalDateTimeInputValue(s),
@@ -204,9 +224,9 @@ export function EventFullscreenForm({
       guestError: null as string | null,
       location: '',
       locationPlace: null as PlaceSuggestion | null,
-      notifications: [
-        { id: crypto.randomUUID(), method: 'notification', amount: 30, unit: 'minutes' },
-      ] as NotificationItem[],
+      // No default reminder. The one that used to be added here was a popup,
+      // which is never shown; email reminders are added on purpose.
+      notifications: [] as NotificationItem[],
       description: '',
       busy: 'busy' as 'busy' | 'free',
       visibility: 'default' as 'default' | 'public' | 'private',
@@ -215,8 +235,9 @@ export function EventFullscreenForm({
       addMeeting: false,
       meetingProvider: undefined,
       meetingUrl: '',
+      ...fromDraft,
     };
-  }, [event, initialDate]);
+  }, [event, initialDate, draft]);
   const { calendars } = useCalendarsApi();
   const [saving, setSaving] = useState(false);
   const defaultCalendarSet = useRef(false);
@@ -472,7 +493,7 @@ export function EventFullscreenForm({
   const addNotification = () => {
     const id = crypto.randomUUID();
     const defaultUnit: NotificationItem['unit'] = 'minutes';
-    const defaultMethod = notificationOption[0]?.value ?? 'notification';
+    const defaultMethod = notificationOption[0]?.value ?? 'email';
     setNotifications((prev) => [
       ...prev,
       { id, method: defaultMethod, amount: 30, unit: defaultUnit },
@@ -487,8 +508,10 @@ export function EventFullscreenForm({
   const validateBeforeSubmit = () => {
     const s = parseISO(start).getTime();
     const e = parseISO(end).getTime();
-    if (e <= s && !allDay) {
-      setSubmitError('End must be after start');
+    if (allDay ? allDayEndsBeforeStart(start, end) : e <= s) {
+      setSubmitError(
+        allDay ? 'The last day cannot be before the first day' : 'End must be after start',
+      );
       return false;
     }
     setSubmitError(null);
@@ -502,7 +525,7 @@ export function EventFullscreenForm({
     const payload: CalendarEvent = {
       id: crypto.randomUUID(),
       calendarId: calendarId,
-      title,
+      title: titleForSave(title),
       allDay,
       // If guestPermissions selected, attach permissions per-guest; otherwise send simple strings
       guests: guests.length
@@ -611,6 +634,7 @@ export function EventFullscreenForm({
           className="min-w-0 flex-1 border-b bg-transparent text-xl text-gray-900 placeholder-gray-400 focus:border-[#0B57D0] focus:outline-none dark:text-gray-100"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={MAX_TITLE_LENGTH}
           placeholder="Add title"
           autoFocus
         />
@@ -757,21 +781,28 @@ export function EventFullscreenForm({
                   </div>
                   <div className="flex-1 space-y-2">
                     {notifications.map((n) => (
-                      <div key={n.id} className="flex items-center gap-2">
+                      <div key={n.id} className="flex flex-wrap items-center gap-2">
                         <select
+                          aria-label="Reminder type"
                           className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                           value={n.method}
                           onChange={(e) => updateNotification(n.id, { method: e.target.value })}
                         >
-                          {notificationOption.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
+                          {notificationOption
+                            // Offer the popup kind only to a reminder that already is one.
+                            .filter(
+                              (o) => o.value !== 'notification' || n.method === 'notification',
+                            )
+                            .map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
                         </select>
 
                         <input
                           type="number"
+                          aria-label="Reminder amount"
                           min={1}
                           max={40320}
                           value={n.amount}
@@ -782,6 +813,7 @@ export function EventFullscreenForm({
                         />
 
                         <select
+                          aria-label="Reminder unit"
                           value={n.unit}
                           className="rounded-md bg-gray-100 px-2 py-1.5 text-sm hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                           onChange={(e) =>

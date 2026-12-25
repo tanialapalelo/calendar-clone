@@ -10,6 +10,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { IsGuestList, MAX_GUESTS } from './guest-list';
+import { IsHttpUrl, IsRecurrenceRule, IsTimeZone } from './validators';
 
 export class UpdateEventDto {
   @IsOptional()
@@ -56,6 +57,7 @@ export class UpdateEventDto {
 
   @IsOptional()
   @IsString()
+  @IsTimeZone()
   @MaxLength(64)
   timeZone?: string;
 
@@ -69,11 +71,13 @@ export class UpdateEventDto {
    */
   @IsOptional()
   @IsString()
+  @IsRecurrenceRule()
   @MaxLength(500)
   recurrenceRule?: string | null;
 
   @IsOptional()
   @IsString()
+  @IsTimeZone()
   @MaxLength(64)
   recurrenceTimeZone?: string;
 
@@ -110,6 +114,7 @@ export class UpdateEventDto {
 
   @IsOptional()
   @IsString()
+  @IsHttpUrl()
   @MaxLength(2048)
   meetingUrl?: string;
 

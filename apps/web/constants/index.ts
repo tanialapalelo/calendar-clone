@@ -20,9 +20,12 @@ export const eventFormOption = [
   { value: 'time', label: 'Find a time' },
 ];
 
+// Email is the only kind of reminder that is delivered. The popup kind is kept
+// so an event that already has one still shows it, but it is never offered for a
+// new reminder (see the reminder rows in EventFullscreenForm).
 export const notificationOption = [
-  { value: 'notification', label: 'Notification' },
   { value: 'email', label: 'Email' },
+  { value: 'notification', label: 'Popup (not delivered)' },
 ];
 
 export const statusOptions = [
