@@ -9,12 +9,14 @@ export const MAX_GUESTS = 20;
 const MAX_EMAIL_LENGTH = 254;
 const MAX_PERMISSIONS = 10;
 
-type GuestEntry = string | { email: string; permissions?: unknown };
+export type GuestEntry = string | { email: string; permissions?: unknown };
 
 function validEmail(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length <= MAX_EMAIL_LENGTH &&
+    // Legal in a quoted address, but it would break the line it is written on.
+    !/[\s"]/.test(value) &&
     isEmail(value)
   );
 }

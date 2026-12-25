@@ -13,3 +13,21 @@ export function rsvpByToken(token: string, rsvp: 'accepted' | 'declined' | 'tent
     body: JSON.stringify({ rsvp }),
   });
 }
+
+export type Invitation = {
+  title: string;
+  description: string | null;
+  location: string | null;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  startDate: string | null;
+  endDate: string | null;
+  recurrenceRule: string | null;
+  organizer: string;
+  rsvp: string;
+};
+
+export function getInvitation(token: string) {
+  return apiFetch<Invitation>(`/v1/invitations/${encodeURIComponent(token)}`);
+}

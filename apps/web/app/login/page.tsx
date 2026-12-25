@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { DemoButton } from '@/components/auth/DemoButton';
+import { ForgetOnMount } from '@/components/auth/ForgetOnMount';
 
 const ERRORS: Record<string, string> = {
   signin_failed: 'Sign-in did not complete. Please try again.',
@@ -19,6 +20,7 @@ export default async function LoginPage({
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F8FAFD] px-4">
+      <ForgetOnMount />
       <div className="w-full max-w-sm rounded-3xl border border-gray-200 bg-white px-8 py-10 shadow-lg">
         {/* Logo + App name */}
         <div className="mb-8 flex flex-col items-center gap-3">

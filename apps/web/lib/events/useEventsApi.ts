@@ -1,21 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiEventToCalendarEvent,
   createEvent,
   deleteEvent,
-  type GuestInput,
+  importEventsBatch,
+  type ImportTally,
   listEvents,
-  normalizeGuestsToStrings,
-  normalizeRuleOnly,
   type RecurrenceScope,
+  toEventInput,
   updateEvent,
 } from '@/lib/api/events';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import { ApiError } from '@/lib/api/client';
 import { getInstanceId, updateTargetId } from '@/lib/events/target-id';
 import { isTimeZone } from '@/lib/events/zoned-time';
+import { changeInput } from '@/lib/events/change-input';
+import { CHANGED_EVENT } from '@/lib/events/changed';
+import { importBatches } from '@/lib/events/import-batches';
+
+/** How often a calendar left open looks for changes made elsewhere. */
+const REFRESH_EVERY_MS = 2 * 60_000;
+
+export type SaveOptions = { scope?: RecurrenceScope; notifyGuests?: boolean };
 
 // ---------------------------------------------------------------------------
 // Helpers for recurring event ID resolution
@@ -43,28 +51,33 @@ export function useEventsApi(range: { from: Date; to: Date }) {
   const [loadFailed, setLoadFailed] = useState(false);
 
   // silent=true skips the skeleton (used after CRUD so the grid doesn't flash)
+  // Answers can arrive out of order; only the newest request may be shown.
+  const latest = useRef(0);
   const refresh = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; quiet?: boolean }) => {
+      const request = ++latest.current;
       if (!opts?.silent) setLoading(true);
       try {
         const data = await listEvents(range);
+        if (request !== latest.current) return;
         setUnauthorized(false);
         setLoadFailed(false);
         const email = currentUser.status === 'authenticated' ? currentUser.user.email : undefined;
         setEvents(data.map((e) => apiEventToCalendarEvent(e, email)));
       } catch (err) {
+        if (request !== latest.current) return;
         if (err instanceof ApiError && err.status === 401) {
           setUnauthorized(true);
           setLoadFailed(false);
           setEvents([]);
-        } else {
+        } else if (!opts?.quiet) {
           console.error('[useEventsApi] listEvents failed:', err);
           setUnauthorized(false);
           // Say so: an empty grid after a failed load looks like "no events".
           setLoadFailed(true);
         }
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (request === latest.current) setLoading(false);
       }
     },
     [range, currentUser],
@@ -78,140 +91,99 @@ export function useEventsApi(range: { from: Date; to: Date }) {
     void refresh();
   }, [refresh]);
 
-  // Helper: coerce various runtime shapes into the GuestInput[] expected by
-  // the API helpers. Accepts arrays of strings, objects with `email`, or
-  // returns undefined when nothing sensible can be derived.
-  const coerceToGuestInputArray = (g: unknown): GuestInput[] | undefined => {
-    if (!g) return undefined;
-    if (!Array.isArray(g)) return undefined;
-    const out: GuestInput[] = [];
-    for (const it of g) {
-      if (typeof it === 'string') {
-        out.push(it);
-        continue;
-      }
-      if (it && typeof it === 'object') {
-        const obj = it as Record<string, unknown>;
-        if (typeof obj.email === 'string') {
-          const permissions = Array.isArray(obj.permissions)
-            ? (obj.permissions as unknown[]).map(String)
-            : undefined;
-          out.push({ email: String(obj.email), permissions });
-        }
-      }
+  // Changes made on another device, or by someone sharing the calendar.
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState === 'visible') void refresh({ silent: true, quiet: true });
+    };
+    const timer = setInterval(look, REFRESH_EVERY_MS);
+    document.addEventListener('visibilitychange', look);
+    window.addEventListener(CHANGED_EVENT, look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', look);
+      window.removeEventListener(CHANGED_EVENT, look);
+    };
+  }, [refresh]);
+
+  // An undo can run long after it was made, when another period is on screen.
+  const refreshNow = useRef(refresh);
+  useEffect(() => {
+    refreshNow.current = refresh;
+  }, [refresh]);
+
+  /** Runs a change, then shows the result. A failed one puts the old state back. */
+  const mutate = useCallback(async <T>(change: () => Promise<T>): Promise<T> => {
+    setMutating(true);
+    try {
+      return await change();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
+      throw err;
+    } finally {
+      await refreshNow.current({ silent: true });
+      setMutating(false);
     }
-    return out.length ? out : undefined;
-  };
+  }, []);
 
   const addEvent = useCallback(
-    async (evt: CalendarEvent, opts?: { silent?: boolean; refresh?: boolean }) => {
-      // An imported event that names its zone keeps it; otherwise the browser's.
-      const tz = isTimeZone(evt.timeZone)
-        ? evt.timeZone
-        : Intl.DateTimeFormat().resolvedOptions().timeZone;
-      if (!opts?.silent) setMutating(true);
-      try {
-        await createEvent({
-          title: evt.title,
-          startAt: evt.start,
-          endAt: evt.end,
-          allDay: evt.allDay,
-          startDate: evt.allDay ? (evt.startDate ?? evt.start.slice(0, 10)) : undefined,
-          endDate: evt.allDay ? (evt.endDate ?? evt.end.slice(0, 10)) : undefined,
-          description: evt.description,
-          location: evt.location,
-          color: evt.color,
-          calendarId: evt.calendarId,
-          recurrenceRule: normalizeRuleOnly(evt.recurrence ?? null),
+    (evt: CalendarEvent, opts?: { notifyGuests?: boolean }) =>
+      mutate(() => {
+        // An event that names its zone keeps it; otherwise the browser's.
+        const tz = isTimeZone(evt.timeZone)
+          ? evt.timeZone
+          : Intl.DateTimeFormat().resolvedOptions().timeZone;
+        return createEvent({
+          ...toEventInput(evt),
+          kind: evt.isTask ? 'task' : 'event',
           timeZone: tz,
           recurrenceTimeZone: tz,
-          guests: normalizeGuestsToStrings(coerceToGuestInputArray(evt.guests)) ?? undefined,
-          notifications: evt.notifications,
-          visibility: evt.visibility,
-          busyStatus: evt.busyStatus,
-          addMeeting: evt.addMeeting ?? undefined,
-          meetingProvider: evt.meetingProvider ?? undefined,
-          meetingUrl: evt.meetingUrl ?? undefined,
-          meetingData: evt.meetingData ?? undefined,
+          notifyGuests: opts?.notifyGuests,
         });
-        if (opts?.refresh !== false) await refresh({ silent: true });
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
-        throw err;
-      } finally {
-        if (!opts?.silent) setMutating(false);
-      }
-    },
-    [refresh],
+      }),
+    [mutate],
   );
 
-  // Import a batch of events without flashing the skeleton on every item.
+  /** Adds the events of an .ics file, a batch at a time. */
   const importEvents = useCallback(
-    async (evts: CalendarEvent[]): Promise<number> => {
-      setMutating(true);
-      let failed = 0;
-      try {
-        for (const evt of evts) {
+    (evts: CalendarEvent[], calendarId?: string): Promise<ImportTally> =>
+      mutate(async () => {
+        const total: ImportTally = { created: 0, skipped: 0, failed: 0 };
+        for (const batch of importBatches(evts, calendarId)) {
           try {
-            await addEvent(evt, { silent: true, refresh: false });
-          } catch {
-            failed++;
+            const tally = await importEventsBatch(batch);
+            total.created += tally.created;
+            total.skipped += tally.skipped;
+            total.failed += tally.failed;
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 401) throw err;
+            total.failed += batch.length;
           }
         }
-        await refresh({ silent: true });
-      } finally {
-        setMutating(false);
-      }
-      return failed;
-    },
-    [addEvent, refresh],
+        return total;
+      }),
+    [mutate],
   );
 
   const updateEventById = useCallback(
-    async (next: CalendarEvent, scope?: RecurrenceScope) => {
-      setMutating(true);
-      // An occurrence is addressed as itself for every scope (see updateTargetId).
-      const targetId = updateTargetId(next, getInstanceId(next));
-
-      try {
-        await updateEvent(
-          targetId,
-          {
-            title: next.title,
-            startAt: next.start,
-            endAt: next.end,
-            allDay: next.allDay,
-            startDate: next.allDay ? (next.startDate ?? next.start.slice(0, 10)) : undefined,
-            endDate: next.allDay ? (next.endDate ?? next.end.slice(0, 10)) : undefined,
-            description: next.description ?? '',
-            location: next.location ?? '',
-            color: next.color,
-            recurrenceRule: normalizeRuleOnly(next.recurrence ?? null),
-            guests: normalizeGuestsToStrings(coerceToGuestInputArray(next.guests)) ?? undefined,
-            notifications: next.notifications,
-            visibility: next.visibility,
-            busyStatus: next.busyStatus,
-            addMeeting: next.addMeeting ?? undefined,
-            meetingProvider: next.meetingProvider ?? undefined,
-            meetingUrl: next.meetingUrl ?? undefined,
-            meetingData: next.meetingData ?? undefined,
-          },
-          scope,
-        );
-        await refresh({ silent: true });
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
-        throw err;
-      } finally {
-        setMutating(false);
-      }
+    (next: CalendarEvent, opts: SaveOptions = {}) => {
+      // Show it where it was dropped right away instead of after the round trip.
+      setEvents((prev) => prev.map((e) => (e.id === next.id ? next : e)));
+      return mutate(() =>
+        updateEvent(
+          // An occurrence is addressed as itself for every scope (see updateTargetId).
+          updateTargetId(next, getInstanceId(next)),
+          changeInput(null, next, opts),
+          opts.scope,
+        ),
+      );
     },
-    [refresh],
+    [mutate],
   );
 
   const removeEventById = useCallback(
-    async (next: CalendarEvent | string, scope?: RecurrenceScope) => {
-      setMutating(true);
+    (next: CalendarEvent | string, opts: SaveOptions = {}) => {
+      const { scope } = opts;
       const isInstance =
         typeof next !== 'string' && !!next.isRecurringInstance && !!next.recurringEventId;
 
@@ -231,17 +203,9 @@ export function useEventsApi(range: { from: Date; to: Date }) {
               ? masterId
               : next.id;
 
-      try {
-        await deleteEvent(String(targetId), scope);
-        await refresh({ silent: true });
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) setUnauthorized(true);
-        throw err;
-      } finally {
-        setMutating(false);
-      }
+      return mutate(() => deleteEvent(String(targetId), scope, opts.notifyGuests !== false));
     },
-    [refresh],
+    [mutate],
   );
 
   return useMemo(
@@ -252,6 +216,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       unauthorized,
       loadFailed,
       refresh,
+      mutate,
       addEvent,
       importEvents,
       updateEvent: updateEventById,
@@ -264,6 +229,7 @@ export function useEventsApi(range: { from: Date; to: Date }) {
       unauthorized,
       loadFailed,
       refresh,
+      mutate,
       addEvent,
       importEvents,
       updateEventById,

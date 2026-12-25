@@ -13,7 +13,7 @@
   --gcal-blue-dark: #0b57d0;
   --gcal-text: #3c4043;
   --gcal-text-muted: #70757a;
-  --gcal-bg-hover: #d1d5dc;
+  --gcal-bg-hover: #f1f3f4;
   --gcal-today: #1a73e8;
 }
 
@@ -31,4 +31,28 @@
   --gcal-text-muted: #9aa0a6;
   --gcal-bg-hover: #2a2b2f;
   --gcal-bg-app: #1f1f1f;
+}
+
+/* Descriptions: Tailwind's reset takes the look of lists and links away. */
+.rich-text ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.rich-text ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.rich-text a {
+  color: var(--gcal-blue);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  * {
+    print-color-adjust: exact;
+  }
 }

@@ -1,10 +1,12 @@
 'use client';
 
-import { format, parseISO } from 'date-fns';
-import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignLeftIcon,
   BellIcon,
   CalendarIcon,
+  CopyIcon,
+  LockIcon,
+  type LucideIcon,
   MapPinIcon,
   PencilIcon,
   Trash2Icon,
@@ -12,485 +14,273 @@ import {
   VideoIcon,
   XIcon,
 } from 'lucide-react';
-import { toLocalDateTimeInputValue } from '@/lib/date';
-import { useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
 import { useRouter } from 'next/navigation';
-import { RecurrenceScopeModal } from '@/components/calendar/events/RecurrenceScopeModal';
-import type { RecurrenceScope } from '@/lib/api/events';
+import { type CSSProperties, useMemo, useRef } from 'react';
+import { answerLabel } from '@/components/calendar/events/fields/GuestsField';
+import { primaryButton, quietButton } from '@/components/ui/Dialog';
+import { useCalendarsApi } from '@/lib/calendars/useCalendarsApi';
+import { describeReminder, formatWhen } from '@/lib/events/format-when';
+import { describeRule } from '@/lib/events/recurrence-rule';
+import { descriptionHtml } from '@/lib/events/sanitize-html';
+import { useModalA11y } from '@/lib/hooks/useModalA11y';
+import { useSettings } from '@/lib/settings/useSettings';
 
-type RecurringOccurrence = CalendarEvent & {
-  isOccurrence: true;
-  originalEventId: string;
-};
+export type Answer = 'accepted' | 'declined' | 'tentative';
+const ANSWERS: [Answer, string][] = [
+  ['accepted', 'Yes'],
+  ['declined', 'No'],
+  ['tentative', 'Maybe'],
+];
 
 type Props = {
   open: boolean;
   anchorRect: DOMRect | null;
-  event: CalendarEvent | RecurringOccurrence | null;
+  event: CalendarEvent | null;
   onClose: () => void;
-  onUpdate: (event: CalendarEvent, scope?: RecurrenceScope) => void;
-  onDelete: (event: CalendarEvent | string, scope?: RecurrenceScope) => void;
+  onDelete: (event: CalendarEvent) => void;
+  onRsvp?: (event: CalendarEvent, answer: Answer) => void;
+  onToggleDone?: (event: CalendarEvent) => void;
+  onDuplicate?: (event: CalendarEvent) => void;
+  onInvite?: (event: CalendarEvent) => void;
 };
 
-function clamp(n: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, n));
+const WIDTH = 400;
+
+/** Beside the event where there is room; a sheet at the bottom on a phone. */
+function placement(anchor: DOMRect): CSSProperties {
+  const [vw, vh] = [window.innerWidth, window.innerHeight];
+  if (vw < 520) return { left: 8, right: 8, bottom: 8, maxHeight: '75dvh' };
+  const right = anchor.right + 8;
+  const left = right + WIDTH <= vw - 8 ? right : anchor.left - 8 - WIDTH;
+  const top = Math.max(8, Math.min(anchor.top, vh - 440));
+  return {
+    left: Math.max(8, Math.min(left, vw - WIDTH - 8)),
+    top,
+    width: WIDTH,
+    maxHeight: vh - top - 8,
+  };
 }
 
-export function EventPopover({ open, anchorRect, event, onClose, onUpdate, onDelete }: Props) {
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+export function editPath(ev: CalendarEvent): string {
+  if (ev.isRecurringInstance && ev.recurringEventId && ev.originalStartAt)
+    return `/events/edit/${encodeURIComponent(ev.recurringEventId)}?occ=${encodeURIComponent(ev.originalStartAt)}`;
+  return `/events/edit/${encodeURIComponent(ev.id)}`;
+}
 
-  // Keep hook order stable: call calendars hook unconditionally.
-  const { calendars } = useCalendarsApi();
+function Row({ Icon, children }: { Icon: LucideIcon; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-4 py-1.5 text-sm">
+      <Icon size={18} className="mt-px shrink-0 text-[var(--gcal-text-muted)]" aria-hidden="true" />
+      <div className="min-w-0 flex-1 break-words">{children}</div>
+    </div>
+  );
+}
 
-  const initialTitle = event?.title ?? '';
-  const initialStart = event ? toLocalDateTimeInputValue(parseISO(event.start)) : '';
-  const initialEnd = event ? toLocalDateTimeInputValue(parseISO(event.end)) : '';
+function IconButton(props: { label: string; Icon: LucideIcon; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={props.label}
+      title={props.label}
+      onClick={props.onClick}
+      className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--gcal-text-muted)] hover:bg-[var(--gcal-bg-hover)]"
+    >
+      <props.Icon size={18} aria-hidden="true" />
+    </button>
+  );
+}
 
-  const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(initialTitle);
-  const [start, setStart] = useState(initialStart);
-  const [end, setEnd] = useState(initialEnd);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-
+export function EventPopover(props: Props) {
+  const { open, anchorRect, event, onClose, onDelete } = props;
+  const { onRsvp, onToggleDone, onDuplicate, onInvite } = props;
+  const ref = useRef<HTMLDivElement>(null);
   const router = useRouter();
-  const [scopeOpen, setScopeOpen] = useState(false);
-  const [pendingAction, setPendingAction] = useState<
-    { type: 'update'; payload: CalendarEvent } | { type: 'delete'; payload: CalendarEvent } | null
-  >(null);
+  const { calendars } = useCalendarsApi();
+  const { timeFormat } = useSettings().settings;
+  const shown = open && !!event && !!anchorRect;
+  useModalA11y({ open: shown, onClose, containerRef: ref, lockScroll: false });
+  const style = useMemo(() => (anchorRect ? placement(anchorRect) : undefined), [anchorRect]);
 
-  const ensureInstanceId = (ev: CalendarEvent): CalendarEvent => {
-    if (ev.isRecurringInstance && ev.recurringEventId && ev.originalStartAt) {
-      return { ...ev, id: `${ev.recurringEventId}@${ev.originalStartAt}` };
-    }
-    return ev;
-  };
+  if (!shown) return null;
 
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !scopeOpen && !confirmDeleteOpen) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, scopeOpen, confirmDeleteOpen]);
-
-  // Escape closes just the delete confirmation, leaving the popover open.
-  useEffect(() => {
-    if (!confirmDeleteOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmDeleteOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmDeleteOpen]);
-
-  // Click outside to close
-  useEffect(() => {
-    if (!open) return;
-
-    const onMouseDown = (e: MouseEvent) => {
-      // Don't close if a modal/dialog on top is open
-      if (scopeOpen || confirmDeleteOpen) return;
-      const el = popoverRef.current;
-      if (!el) return;
-      if (e.target instanceof Node && !el.contains(e.target)) onClose();
-    };
-
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [open, onClose, scopeOpen, confirmDeleteOpen]);
-
-  const position = useMemo(() => {
-    if (!anchorRect) return null;
-
-    // Place to the right of the event; fall back to left if near edge
-    const POPOVER_W = 320;
-    const POPOVER_H = 220; // approx; ok for MVP
-    const GAP = 10;
-
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    // If the viewport is narrow, we won't anchor the popover - we'll show a centered modal-like sheet
-    const smallScreen = vw < 520;
-    if (smallScreen) {
-      return {
-        left: Math.max(8, (vw - Math.min(POPOVER_W, vw - 32)) / 2),
-        top: Math.max(8, vh - 360),
-        smallScreen: true,
-      } as { left: number; top: number; smallScreen: true };
-    }
-
-    const preferredLeft = anchorRect.right + GAP;
-    const canFitRight = preferredLeft + POPOVER_W <= vw - 8;
-
-    const left = canFitRight ? preferredLeft : anchorRect.left - GAP - POPOVER_W;
-
-    const top = clamp(anchorRect.top, 8, vh - POPOVER_H - 8);
-
-    return { left: Math.max(8, left), top, smallScreen: false } as {
-      left: number;
-      top: number;
-      smallScreen: false;
-    };
-  }, [anchorRect]);
-
-  if (!open || !event || !anchorRect || !position) return null;
-
-  const editEvent = () => {
-    if (!event) return;
-
-    const ev = event as CalendarEvent;
-
-    if (ev.isAppointment || ev.isTask) {
-      setEditing(true);
-      return;
-    }
-
-    if (ev.isRecurringInstance && ev.recurringEventId && ev.originalStartAt) {
-      router.push(
-        `/events/edit/${encodeURIComponent(ev.recurringEventId)}?occ=${encodeURIComponent(
-          ev.originalStartAt,
-        )}`,
-      );
-      return;
-    }
-
-    router.push(`/events/edit/${encodeURIComponent(ev.id)}`);
-  };
-
-  const submitEdit = () => {
-    if (!event) return;
-
-    const updated: CalendarEvent = {
-      ...event,
-      // keep event.id as-is (instance id stays instance id)
-      title: title.trim(),
-      start: new Date(start).toISOString(),
-      end: new Date(end).toISOString(),
-    };
-
-    if (event.isRecurringInstance) {
-      setPendingAction({ type: 'update', payload: ensureInstanceId(updated) });
-      setScopeOpen(true);
-      return;
-    }
-
-    onUpdate(updated);
-
-    setEditing(false);
-    onClose();
-  };
-
-  const formattedDate = event.allDay
-    ? `${format(parseISO(event.start), 'MMMM d')} · All day`
-    : `${format(parseISO(event.start), 'EEE, MMM d · HH:mm')} - ${format(
-        parseISO(event.end),
-        'HH:mm',
-      )}`;
-
-  // Helpers to extract guest/attendee info safely
-  const guestEmails = (() => {
-    if (!event?.guests) return [] as string[];
-    if (Array.isArray(event.guests)) {
-      return event.guests
-        .map((g) => {
-          if (typeof g === 'string') return g;
-          if (g && typeof g === 'object' && 'email' in g)
-            return String((g as { email?: unknown }).email);
-          return String(g);
-        })
-        .filter(Boolean) as string[];
-    }
-    return [] as string[];
-  })();
-
-  const attendeeList = event.attendees ?? [];
-  const guestCount = (attendeeList && attendeeList.length) || guestEmails.length || 0;
-
-  // Find calendar info (safe if event is null via optional chaining)
-  const calendarForEvent = calendars.find((c) => c.id === event?.calendarId);
-
-  // Notification description helper
-  const notificationDesc = (() => {
-    const n = event.notifications && event.notifications.length ? event.notifications[0] : null;
-    if (!n) return null;
-    // If it's 1 day before, show 'The day before at 5pm' style
-    if (n.unit === 'days' && n.amount === 1) {
-      try {
-        const start = parseISO(event.start);
-        return `The day before at ${format(start, 'h:mma').toLowerCase()}`;
-      } catch {
-        return '1 day before';
-      }
-    }
-    return `${n.amount} ${n.unit} before`;
-  })();
-
-  // Organizer: prefer first attendee with a name, else show calendarId if present
-  const organizerName =
-    attendeeList.find((a) => a.name)?.name ??
-    attendeeList[0]?.email ??
-    // If no guests/attendees, prefer calendar display name over raw id
-    (guestCount === 0 && calendarForEvent ? calendarForEvent.name : event.calendarId) ??
-    undefined;
+  const isGuest = event.access === 'guest';
+  const canEdit = event.canEdit !== false;
+  const guests = (event.attendees ?? []).filter((a) => a.email !== event.organizer?.email);
+  const rule = describeRule(event.recurrence, event.timeZone);
+  const calendar = calendars.find((c) => c.id === event.calendarId);
+  const kind = event.isTask ? 'task' : 'event';
+  const answered = guests.filter((g) => g.rsvp === 'accepted').length;
 
   return (
-    <div className="fixed inset-0 z-[60]">
+    <div
+      className="fixed inset-0 z-[60]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
-        ref={popoverRef}
-        className={[
-          'fixed rounded-3xl border border-gray-200 bg-white shadow-xl dark:border-gray-700 dark:bg-gray-800',
-          // Bottom-sheet style for small screens: full-width with side margin, rounded top, scrollable
-          position.smallScreen
-            ? 'top-auto right-4 bottom-4 left-4 max-h-[70vh] w-auto max-w-[95vw] overflow-auto rounded-t-2xl'
-            : 'w-[320px]',
-        ].join(' ')}
-        style={
-          position.smallScreen
-            ? ({} as CSSProperties)
-            : ({ left: position.left, top: position.top } as CSSProperties)
-        }
+        ref={ref}
         role="dialog"
         aria-modal="true"
+        aria-label={event.title}
+        style={style}
+        className="fixed flex flex-col rounded-2xl border border-[var(--gcal-border)] bg-[var(--bg-surface)] text-[var(--gcal-text)] shadow-xl"
       >
-        <div className="m-2 flex justify-end gap-1">
-          <button
-            type="button"
-            aria-label="Edit event"
-            className="rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
-            onClick={editEvent}
-          >
-            <PencilIcon size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Delete event"
-            className="rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
-            onClick={() => {
-              if (event.isRecurringInstance) {
-                setPendingAction({
-                  type: 'delete',
-                  payload: ensureInstanceId(event as CalendarEvent),
-                });
-                setScopeOpen(true);
-                return;
-              }
-
-              setConfirmDeleteOpen(true);
-            }}
-          >
-            <Trash2Icon size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Close"
-            className="ml-3 rounded-full p-1 text-sm text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
-            onClick={onClose}
-          >
-            <XIcon size={16} aria-hidden="true" />
-          </button>
+        <div className="flex justify-end gap-0.5 px-2 pt-2">
+          {canEdit && (
+            <IconButton
+              label={`Edit ${kind}`}
+              Icon={PencilIcon}
+              onClick={() => router.push(editPath(event))}
+            />
+          )}
+          {onDuplicate && event.access !== 'freeBusy' && (
+            <IconButton label="Duplicate" Icon={CopyIcon} onClick={() => onDuplicate(event)} />
+          )}
+          {(canEdit || isGuest) && (
+            <IconButton
+              label={isGuest ? 'Remove from my calendar' : `Delete ${kind}`}
+              Icon={Trash2Icon}
+              onClick={() => onDelete(event)}
+            />
+          )}
+          <IconButton label="Close" Icon={XIcon} onClick={onClose} />
         </div>
-        <div className="items-start justify-between gap-3 px-4 py-2">
-          <div className="flex min-w-0 items-start gap-3">
-            <div
-              className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm"
-              style={{ background: event.color ?? 'var(--gcal-blue)' }}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
+          <div className="flex items-start gap-4 pb-2">
+            <span
+              aria-hidden="true"
+              className="mt-2 ml-0.5 h-3.5 w-3.5 shrink-0 rounded-sm"
+              style={{ background: event.color }}
             />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold break-words text-gray-900 dark:text-gray-100">
+              <div
+                className={`text-xl leading-7 break-words ${event.completedAt ? 'line-through' : ''}`}
+              >
                 {event.title}
               </div>
-              <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-300">{formattedDate}</div>
+              <div className="mt-0.5 text-sm">{formatWhen(event, timeFormat)}</div>
+              {rule && <div className="text-sm text-[var(--gcal-text-muted)]">{rule}</div>}
             </div>
           </div>
 
-          {!editing && event.meetingUrl && (
-            <div className="my-2 flex min-w-0 items-start gap-3">
-              <VideoIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
-              <div className="flex items-center gap-2 text-sm">
-                <a
-                  href={event.meetingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-full bg-green-600 px-3 py-2 text-xs font-semibold text-white"
-                >
-                  Join meeting
-                </a>
-              </div>
-            </div>
+          {event.meetingUrl && (
+            <Row Icon={VideoIcon}>
+              <a
+                href={event.meetingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`inline-block ${primaryButton}`}
+              >
+                Join meeting
+              </a>
+            </Row>
           )}
-
-          {!editing && event.location && (
-            <div className="my-2 flex min-w-0 items-start gap-3">
-              <MapPinIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
-              <div className="min-w-0 text-sm break-words">{event.location}</div>
-            </div>
+          {event.location && (
+            <Row Icon={MapPinIcon}>
+              <a
+                href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(event.location)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline"
+              >
+                {event.location}
+              </a>
+            </Row>
           )}
-
-          {guestCount > 0 && (
-            <div className="flex min-w-0 items-start gap-3">
-              <UsersIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
-              <div className="flex items-center gap-2 text-sm">
-                <span>{guestCount === 1 ? '1 guest' : `${guestCount} guests`}</span>
-              </div>
-            </div>
+          {guests.length > 0 && (
+            <Row Icon={UsersIcon}>
+              <div>{guests.length === 1 ? '1 guest' : `${guests.length} guests`}</div>
+              <div className="text-xs text-[var(--gcal-text-muted)]">{answered} going</div>
+              <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto">
+                {event.organizer && (
+                  <li>
+                    <span className="block truncate">
+                      {event.organizer.name ?? event.organizer.email}
+                    </span>
+                    <span className="block text-xs text-[var(--gcal-text-muted)]">Organizer</span>
+                  </li>
+                )}
+                {guests.map((g) => (
+                  <li key={g.email}>
+                    <span className="block truncate">{g.name ?? g.email}</span>
+                    <span className="block text-xs text-[var(--gcal-text-muted)]">
+                      {answerLabel(g.rsvp)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Row>
           )}
-
-          {notificationDesc && (
-            <div className="my-2 flex min-w-0 items-start gap-3">
-              <BellIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
-              <div className="flex items-center gap-2 text-sm">
-                <span>{notificationDesc}</span>
-              </div>
-            </div>
+          {isGuest && guests.length === 0 && event.organizer && (
+            <Row Icon={UsersIcon}>
+              Invited by {event.organizer.name ?? event.organizer.email}
+              <div className="text-xs text-[var(--gcal-text-muted)]">The guest list is hidden</div>
+            </Row>
           )}
-
-          {organizerName && (
-            <div className="my-2 flex min-w-0 items-start gap-3">
-              <CalendarIcon size={16} className="mt-1 h-3.5 w-3.5 shrink-0 rounded-sm" />
-              <div className="flex items-center gap-2 text-sm">
-                <span>{organizerName}</span>
-              </div>
-            </div>
+          {event.description && (
+            <Row Icon={AlignLeftIcon}>
+              <div
+                className="rich-text"
+                // The sanitizer keeps a short list of tags and http(s)/mailto links.
+                dangerouslySetInnerHTML={{ __html: descriptionHtml(event.description) }}
+              />
+            </Row>
+          )}
+          {!!event.notifications?.length && (
+            <Row Icon={BellIcon}>
+              {event.notifications.map((n) => (
+                <div key={n.id}>{describeReminder(n)}</div>
+              ))}
+            </Row>
+          )}
+          {event.visibility === 'private' && <Row Icon={LockIcon}>Private</Row>}
+          {calendar && (
+            <Row Icon={CalendarIcon}>
+              {calendar.name}
+              {calendar.owner && (
+                <div className="text-xs text-[var(--gcal-text-muted)]">
+                  {calendar.owner.name ?? calendar.owner.email}
+                </div>
+              )}
+            </Row>
+          )}
+          {onInvite && !canEdit && event.canInvite && (
+            <button type="button" className={quietButton} onClick={() => onInvite(event)}>
+              Invite others
+            </button>
           )}
         </div>
 
-        {editing && (
-          <div className="space-y-3 px-4 py-3">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-gray-600">Title</label>
-              <input
-                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                autoFocus
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-gray-600">Start</label>
-                <input
-                  type="datetime-local"
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  value={start}
-                  onChange={(e) => setStart(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-gray-600">End</label>
-                <input
-                  type="datetime-local"
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  value={end}
-                  onChange={(e) => setEnd(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <div className="flex items-center gap-2">
-                {event?.meetingUrl && (
-                  <a
-                    href={event.meetingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="gcal-btn bg-green-600 px-3 py-2 text-sm"
-                  >
-                    Join meeting
-                  </a>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                  onClick={() => setEditing(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg bg-gray-900 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-800"
-                  onClick={submitEdit}
-                >
-                  Save
-                </button>
-              </div>
-            </div>
+        {event.isTask && canEdit && onToggleDone && (
+          <div className="flex justify-end border-t border-[var(--gcal-border)] px-4 py-3">
+            <button type="button" className={quietButton} onClick={() => onToggleDone(event)}>
+              {event.completedAt ? 'Mark uncompleted' : 'Mark completed'}
+            </button>
+          </div>
+        )}
+        {isGuest && onRsvp && (
+          <div className="flex items-center gap-1 border-t border-[var(--gcal-border)] px-5 py-3">
+            <span className="mr-auto text-sm">Going?</span>
+            {ANSWERS.map(([answer, label]) => (
+              <button
+                key={answer}
+                type="button"
+                aria-pressed={event.userRsvp === answer}
+                onClick={() => onRsvp(event, answer)}
+                className={
+                  event.userRsvp === answer
+                    ? 'rounded-full bg-blue-100 px-4 py-2 text-sm font-medium text-[#0842a0] dark:bg-blue-900 dark:text-blue-100'
+                    : quietButton
+                }
+              >
+                {label}
+              </button>
+            ))}
           </div>
         )}
       </div>
-
-      <RecurrenceScopeModal
-        key={`${pendingAction?.payload?.id ?? 'none'}-${pendingAction?.type ?? 'none'}-${scopeOpen ? 'open' : 'closed'}`}
-        open={scopeOpen}
-        title={
-          pendingAction?.type === 'delete' ? 'Delete recurring event' : 'Update recurring event'
-        }
-        defaultScope="this"
-        onCancel={() => {
-          setScopeOpen(false);
-          setPendingAction(null);
-        }}
-        onConfirm={(scope) => {
-          if (!pendingAction) return;
-
-          if (pendingAction.type === 'update') {
-            onUpdate(pendingAction.payload, scope);
-          } else {
-            onDelete(pendingAction.payload, scope);
-          }
-
-          setScopeOpen(false);
-          setPendingAction(null);
-          setEditing(false);
-          onClose();
-        }}
-      />
-
-      {confirmDeleteOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4">
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="confirm-delete-title"
-            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-gray-800"
-          >
-            <div
-              id="confirm-delete-title"
-              className="text-lg font-semibold text-gray-900 dark:text-gray-100"
-            >
-              Delete event?
-            </div>
-            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              &ldquo;{event.title}&rdquo; will be permanently deleted.
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                className="rounded-full px-5 py-2 text-sm font-semibold text-blue-600 hover:bg-blue-50"
-                onClick={() => setConfirmDeleteOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="rounded-full bg-red-600 px-6 py-2 text-sm font-semibold text-white hover:bg-red-700"
-                onClick={() => {
-                  setConfirmDeleteOpen(false);
-                  onDelete(event as CalendarEvent);
-                  onClose();
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

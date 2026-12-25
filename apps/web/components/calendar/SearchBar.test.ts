@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSearchResultWhen } from './CalendarHeader';
+import { formatSearchResultWhen } from './SearchBar';
 
 describe('formatSearchResultWhen', () => {
   it('says "All day" for an all-day event, from its own date', () => {

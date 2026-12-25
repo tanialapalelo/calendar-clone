@@ -1,16 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-/**
- * Selector for elements that can receive keyboard focus.
- * Mirrors what Radix/Headless UI use — covers links, buttons, form controls,
- * and anything with an explicit tabindex >= 0.
- */
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
+  '[contenteditable="true"]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
@@ -20,92 +16,78 @@ function getFocusable(root: HTMLElement): HTMLElement[] {
   );
 }
 
+const focused = () =>
+  typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null);
+
+/** The open modals, the front one last. Only that one answers to the keyboard. */
+const openModals: object[] = [];
+
 type Options = {
   open: boolean;
   onClose?: () => void;
-  /** Container ref to trap focus inside. Required. */
+  /** Focus stays inside this element. */
   containerRef: React.RefObject<HTMLElement | null>;
-  /** Disable scroll on <body> while open. Default: true. */
+  /** Stops the page behind from scrolling. Default: true. */
   lockScroll?: boolean;
-  /** Element to return focus to on close. Defaults to whatever was focused
-   *  when the modal opened. */
-  returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
 /**
- * Modal a11y essentials in one hook:
- *   1. Focus trap — Tab/Shift+Tab cycle inside containerRef.
- *   2. Initial focus — first focusable element gets focus on open.
- *   3. Escape closes (calls onClose if provided).
- *   4. Body scroll lock while open.
- *   5. Return focus to opener on close.
- *
- * Why a custom hook instead of react-focus-lock?
- *   - One file, no extra dependency in bundle.
- *   - Easier to audit for big-tech review (every line is in your repo).
- *   - WAI-ARIA Authoring Practices "Dialog" pattern compliant.
+ * What the WAI-ARIA dialog pattern asks of a modal: focus moves in, stays in,
+ * and goes back to where it was; Escape closes. A modal opened from another
+ * one is closed first, on its own.
  */
-export function useModalA11y({
-  open,
-  onClose,
-  containerRef,
-  lockScroll = true,
-  returnFocusRef,
-}: Options) {
-  // Capture the element that had focus when the modal opened, so we can
-  // restore focus on close (a11y requirement: focus must not be lost).
-  const openerRef = useRef<HTMLElement | null>(null);
+export function useModalA11y({ open, onClose, containerRef, lockScroll = true }: Options) {
+  // Read while rendering: by the time an effect runs, an autoFocus field inside
+  // the modal already has the focus.
+  const [opener, setOpener] = useState(() => (open ? focused() : null));
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setOpener(focused());
+  }
+
+  // Kept in a ref, so a new function on every render does not restart the modal
+  // (and take the focus away from the field being typed in).
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
+    const me = {};
+    openModals.push(me);
 
-    // Remember opener
-    openerRef.current = returnFocusRef?.current ?? (document.activeElement as HTMLElement | null);
-
-    // Move focus into the modal — defer one tick so the modal is in the DOM.
     const focusTimer = setTimeout(() => {
       const container = containerRef.current;
-      if (!container) return;
-      const focusables = getFocusable(container);
-      const target = focusables[0] ?? container;
-      target.focus();
+      if (!container || container.contains(document.activeElement)) return;
+      (getFocusable(container)[0] ?? container).focus();
     }, 0);
 
-    // Body scroll lock — measure scrollbar so layout doesn't jump
-    let originalOverflow = '';
-    let originalPaddingRight = '';
+    const { overflow, paddingRight } = document.body.style;
     if (lockScroll) {
-      const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-      originalOverflow = document.body.style.overflow;
-      originalPaddingRight = document.body.style.paddingRight;
+      // Room for the scrollbar that goes away, so the page does not jump.
+      const scrollbar = window.innerWidth - document.documentElement.clientWidth;
       document.body.style.overflow = 'hidden';
-      if (scrollbarWidth > 0) {
-        document.body.style.paddingRight = `${scrollbarWidth}px`;
-      }
+      if (scrollbar > 0) document.body.style.paddingRight = `${scrollbar}px`;
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (openModals.at(-1) !== me || e.defaultPrevented) return;
       if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose?.();
+        e.preventDefault();
+        close.current?.();
         return;
       }
-      if (e.key !== 'Tab') return;
-
-      // Trap: cycle Tab focus inside the container
       const container = containerRef.current;
-      if (!container) return;
+      if (e.key !== 'Tab' || !container) return;
       const focusables = getFocusable(container);
-      if (focusables.length === 0) {
+      const [first, last] = [focusables[0], focusables.at(-1)];
+      const active = document.activeElement;
+      if (!first || !last) {
         e.preventDefault();
         container.focus();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-
-      if (e.shiftKey && active === first) {
+      } else if (e.shiftKey && active === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && active === last) {
@@ -113,21 +95,14 @@ export function useModalA11y({
         first.focus();
       }
     };
-
-    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown);
 
     return () => {
       clearTimeout(focusTimer);
-      document.removeEventListener('keydown', onKeyDown);
-      if (lockScroll) {
-        document.body.style.overflow = originalOverflow;
-        document.body.style.paddingRight = originalPaddingRight;
-      }
-      // Return focus to opener
-      const opener = openerRef.current;
-      if (opener && document.contains(opener)) {
-        opener.focus();
-      }
+      window.removeEventListener('keydown', onKeyDown);
+      openModals.splice(openModals.indexOf(me), 1);
+      if (lockScroll) Object.assign(document.body.style, { overflow, paddingRight });
+      if (opener && document.contains(opener)) opener.focus();
     };
-  }, [open, onClose, containerRef, lockScroll, returnFocusRef]);
+  }, [open, opener, containerRef, lockScroll]);
 }

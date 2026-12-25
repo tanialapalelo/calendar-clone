@@ -1,11 +1,13 @@
 'use client';
 
 import { addDays, format, isSameDay, parseISO, startOfDay } from 'date-fns';
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { XIcon } from 'lucide-react';
 import { compareEventsInDayBucket, isCrossDayTimedEventOnCalendar } from '@/lib/events/day';
 import { getEventRangeMs } from '@/lib/events/range';
 import { resolveRsvpVisuals } from '@/components/calendar/events/rsvpVisuals';
+import { useModalA11y } from '@/lib/hooks/useModalA11y';
+import { formatTime, useSettings } from '@/lib/settings/useSettings';
 import { dayPopoverPlacement } from './day-popover-position';
 
 type Props = {
@@ -15,42 +17,13 @@ type Props = {
   events: CalendarEvent[];
   onClose: () => void;
   onPickEvent: (eventId: string, rect: DOMRect) => void;
-  disableOutsideClose?: boolean;
 };
 
-export function DayEventsPopover({
-  open,
-  anchorRect,
-  date,
-  events,
-  onClose,
-  onPickEvent,
-  disableOutsideClose,
-}: Props) {
+export function DayEventsPopover({ open, anchorRect, date, events, onClose, onPickEvent }: Props) {
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (disableOutsideClose) return;
-
-    const onMouseDown = (e: MouseEvent) => {
-      const el = popoverRef.current;
-      if (!el) return;
-      if (e.target instanceof Node && !el.contains(e.target)) onClose();
-    };
-
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [open, onClose, disableOutsideClose]);
+  const { timeFormat } = useSettings().settings;
+  useModalA11y({ open, onClose, containerRef: popoverRef, lockScroll: false });
 
   const position = useMemo(() => {
     if (!anchorRect) return null;
@@ -81,7 +54,12 @@ export function DayEventsPopover({
   const today = new Date();
 
   return (
-    <div className="fixed inset-0 z-[55]">
+    <div
+      className="fixed inset-0 z-[55]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
         ref={popoverRef}
         className="fixed flex flex-col rounded-xl bg-[#f8fafd] p-1 text-gray-900 shadow-2xl ring-1 ring-gray-900/5 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-100/5"
@@ -160,7 +138,7 @@ export function DayEventsPopover({
                               className="h-1.5 w-1.5 shrink-0 rounded-full"
                               style={{ background: ev.color ?? 'var(--gcal-blue)' }}
                             />
-                            <span>{format(evStart, 'hh:mm a')}</span>
+                            <span>{formatTime(evStart, timeFormat)}</span>
                           </>
                         )}
                         <span className={`${titleClass}`}>{ev.title}</span>

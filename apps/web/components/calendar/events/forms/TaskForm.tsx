@@ -1,140 +1,145 @@
 'use client';
 
-import { addMinutes } from 'date-fns';
-import { useMemo, useState } from 'react';
-import { toLocalDateTimeInputValue } from '@/lib/date';
-import { allDayFields } from '@/lib/events/all-day';
-import { titleForSave } from '@/lib/events/title';
+import { parseISO } from 'date-fns';
+import { useState } from 'react';
+import { CalendarSelect } from '@/components/calendar/events/fields/CalendarSelect';
+import { inputClass } from '@/components/calendar/events/fields/WhenFields';
+import RecurrencePicker from '@/components/calendar/events/RecurrencePicker';
+import { primaryButton, quietButton } from '@/components/ui/Dialog';
+import { storedHtml, textToHtml } from '@/lib/events/sanitize-html';
+import { MAX_TITLE_LENGTH, titleForSave } from '@/lib/events/title';
+import {
+  type When,
+  whenError,
+  whenFields,
+  withAllDay,
+  withMinutes,
+  withStart,
+} from '@/lib/events/when';
+import { useSettings } from '@/lib/settings/useSettings';
 
-function startOfDayLocal(d: Date) {
-  const dt = new Date(d);
-  dt.setHours(0, 0, 0, 0);
-  return dt;
-}
+/** A timed task has a moment, not a length; on the grid it needs a little height. */
+const TASK_MINUTES = 30;
 
-type Props = {
-  initialDate: Date;
+export function TaskForm(props: {
+  /** Shared with the event form, so switching between them loses nothing. */
+  title: string;
+  onTitle: (title: string) => void;
+  when: When;
+  onWhen: (when: When) => void;
   onClose: () => void;
-  onCreate: (event: CalendarEvent) => void;
-};
+  onCreate: (event: CalendarEvent) => void | Promise<unknown>;
+}) {
+  const { title, onTitle, when, onWhen, onClose, onCreate } = props;
+  const { settings } = useSettings();
+  const [recurrence, setRecurrence] = useState<RecurrenceValue>({ rrule: null });
+  const [description, setDescription] = useState('');
+  const [calendarId, setCalendarId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-export function TaskForm({ initialDate, onClose, onCreate }: Props) {
-  const initialStart = useMemo(() => new Date(initialDate), [initialDate]);
-  const initialEnd = useMemo(() => addMinutes(new Date(initialDate), 60), [initialDate]);
-  const defaultStart = useMemo(() => startOfDayLocal(initialStart), [initialStart]);
-  // The last day, inclusive: a new all-day task lasts one day.
-  const defaultEnd = useMemo(() => startOfDayLocal(initialEnd), [initialEnd]);
+  const [day = '', time = ''] = when.start.split('T');
 
-  const [title, setTitle] = useState('');
-  const [dueStart, setDueStart] = useState(toLocalDateTimeInputValue(defaultStart));
-  const [dueEnd, setDueEnd] = useState(toLocalDateTimeInputValue(defaultEnd));
-  const [allDay, setAllDay] = useState(true);
-  const [showTime, setShowTime] = useState(false);
-
-  function submit() {
-    const when = allDay
-      ? allDayFields(dueStart.slice(0, 10), dueEnd.slice(0, 10))
-      : {
-          start: new Date(dueStart).toISOString(),
-          end: new Date(dueEnd).toISOString(),
-        };
-
-    onCreate({
-      id: crypto.randomUUID(),
-      title: titleForSave(title),
-      ...when,
-      allDay,
-      isTask: true,
-      color: '#0B57D0',
-    });
-    onClose();
-  }
+  const submit = async () => {
+    if (saving) return;
+    const taskWhen = withMinutes(when, TASK_MINUTES);
+    const problem = whenError(taskWhen);
+    setError(problem);
+    if (problem) return;
+    setSaving(true);
+    try {
+      await onCreate({
+        id: crypto.randomUUID(),
+        title: titleForSave(title),
+        ...whenFields(taskWhen),
+        isTask: true,
+        calendarId: calendarId || undefined,
+        description: description.trim() ? storedHtml(textToHtml(description.trim())) : undefined,
+        recurrence: recurrence.rrule,
+        notifications: when.allDay ? [] : settings.defaultReminders,
+        color: '',
+        ownColor: null,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
-    <div className="space-y-3 px-4 py-4 dark:text-[var(--gcal-text),e8eaed]">
-      <div>
+    <form
+      noValidate
+      className="space-y-4 px-5 pb-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <input
+        type="text"
+        aria-label="Title"
+        className="w-full border-b border-[var(--gcal-border)] bg-transparent py-2 text-xl text-[var(--gcal-text)] placeholder:text-[var(--gcal-text-muted)] focus:border-[#0B57D0] focus:outline-none"
+        value={title}
+        onChange={(e) => onTitle(e.target.value)}
+        maxLength={MAX_TITLE_LENGTH}
+        placeholder="Add title"
+        autoFocus
+      />
+      <div className="flex flex-wrap items-center gap-2">
         <input
-          className="w-full rounded border px-3 py-2 text-sm"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Add task"
-          autoFocus
+          type="date"
+          aria-label="Date"
+          className={inputClass}
+          value={day}
+          onChange={(e) => onWhen(withStart(when, `${e.target.value}T${time}`))}
         />
-      </div>
-
-      <div className="grid grid-cols-2 items-end gap-3">
-        <div>
+        {!when.allDay && (
           <input
-            type={allDay ? 'date' : 'datetime-local'}
-            className="w-full rounded border px-3 py-2 text-sm"
-            value={allDay ? dueStart.slice(0, 10) : dueStart}
-            onChange={(e) => {
-              const v = e.target.value;
-              setDueStart(allDay ? `${v}T00:00` : v);
-            }}
+            type="time"
+            aria-label="Time"
+            className={inputClass}
+            value={time}
+            onChange={(e) => onWhen(withStart(when, `${day}T${e.target.value}`))}
           />
-        </div>
-
-        <div>
+        )}
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
           <input
-            type={allDay ? 'date' : 'datetime-local'}
-            className="w-full rounded border px-3 py-2 text-sm"
-            value={allDay ? dueEnd.slice(0, 10) : dueEnd}
-            onChange={(e) => {
-              const v = e.target.value;
-              setDueEnd(allDay ? `${v}T00:00` : v);
-            }}
+            type="checkbox"
+            className="h-4 w-4 accent-[#0B57D0]"
+            checked={when.allDay}
+            onChange={(e) => onWhen(withAllDay(when, e.target.checked, TASK_MINUTES))}
           />
-        </div>
-
-        <div className="col-span-2 flex justify-end">
-          {!showTime ? (
-            <button
-              type="button"
-              className="rounded-full border px-3 py-1 text-sm hover:bg-gray-100 dark:hover:bg-[var(--color-gray-700)]"
-              onClick={() => {
-                setShowTime(true);
-                setAllDay(false);
-                setDueStart((prev) => prev.replace('T00:00', 'T09:00'));
-                setDueEnd((prev) => prev.replace('T00:00', 'T10:00'));
-              }}
-            >
-              Add time
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="rounded-full border px-3 py-1 text-sm hover:bg-gray-100"
-              onClick={() => {
-                // revert to all-day
-                setDueStart(toLocalDateTimeInputValue(startOfDayLocal(new Date(dueStart))));
-                setDueEnd(toLocalDateTimeInputValue(startOfDayLocal(new Date(dueEnd))));
-                setAllDay(true);
-                setShowTime(false);
-              }}
-            >
-              Remove time
-            </button>
-          )}
-        </div>
+          All day
+        </label>
       </div>
-
-      <div className="flex items-center justify-end gap-2 px-4 py-3 font-semibold">
-        <button
-          type="button"
-          className="rounded-3xl px-3 py-2 text-sm text-blue-700 hover:bg-blue-100 dark:hover:bg-[var(--color-gray-700)]"
-          onClick={onClose}
-        >
+      <RecurrencePicker
+        value={recurrence}
+        onChange={setRecurrence}
+        startDate={parseISO(when.start)}
+        allDay={when.allDay}
+      />
+      <textarea
+        aria-label="Description"
+        placeholder="Add description"
+        rows={3}
+        maxLength={8000}
+        className={`${inputClass} w-full`}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+      <CalendarSelect value={calendarId} onChange={setCalendarId} ownOnly />
+      {error && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className={quietButton} onClick={onClose}>
           Cancel
         </button>
-        <button
-          type="button"
-          className="rounded-3xl bg-[#0B57D0] px-4 py-2 text-sm text-white hover:bg-[#044dc2]"
-          onClick={submit}
-        >
-          Add
+        <button type="submit" className={primaryButton} disabled={saving} aria-busy={saving}>
+          Save
         </button>
       </div>
-    </div>
+    </form>
   );
 }

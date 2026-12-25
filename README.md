@@ -23,6 +23,18 @@ A portfolio project: a Google Calendar–inspired app built as a TypeScript mono
 | Deployment | Docker Compose + nginx on a VPS (see `docs/runbooks/`) |
 | CI/CD | GitHub Actions + CodeQL + Dependabot |
 
+## What it does
+
+- **Views:** day, 4 days, week, month, year and schedule. Drag to create, move and resize; everything also works from the keyboard and on a phone.
+- **Events:** repeating events (this one, this and following, all), all-day and multi-day events, time zones, colours, rich text, reminders by email and in the browser, video meeting links, find a time.
+- **Tasks** with a date, done or not, repeating or not.
+- **Guests:** invitations, updates and cancellations by email with a calendar file, answers with or without an account, guest permissions.
+- **Sharing:** four permission levels, and a secret address other calendar apps can read.
+- **Appointment schedules:** a public page where people book a free time.
+- **Trash** with undo, search, `.ics` import and export, printing, settings, light and dark.
+
+Not included: subscribing to calendars by address (the server would have to fetch arbitrary addresses), Google Workspace features such as rooms, working location and out of office, attachments, answering a single occurrence of a repeating invitation, and dragging with a finger.
+
 ---
 
 ## Architecture
@@ -35,7 +47,7 @@ calendar-clone/
 │   │   │   └── error.tsx            # Route-level error boundary
 │   │   ├── components/
 │   │   │   ├── calendar/            # Calendar-specific components + views
-│   │   │   │   ├── views/           # Year / Month / Week / Day
+│   │   │   │   ├── views/           # Day / 4 days / Week (TimeGrid), Month, Year, Schedule
 │   │   │   │   ├── events/          # Event forms, popovers, dialogs
 │   │   │   │   └── Skeletons.tsx    # Loading skeletons per view
 │   │   │   └── ui/                  # Generic reusable UI (Toast, SettingsMenu)
@@ -54,7 +66,8 @@ calendar-clone/
 │   └── api/                         # NestJS backend
 │       ├── src/
 │       │   ├── auth/                # Google OAuth + JWT guard
-│       │   ├── calendars/           # Calendars CRUD
+│       │   ├── booking/             # Appointment schedules and their public page
+│       │   ├── calendars/           # Calendars, sharing, secret feeds
 │       │   ├── events/              # Events CRUD + recurrence
 │       │   │   ├── recurrence/      # RRULE helpers + exception logic
 │       │   │   └── rrule-until.ts
@@ -232,6 +245,11 @@ A signed-in user can delete their account from the account menu (type `DELETE` t
 | `POST` | `/v1/calendars` | Create `{ name, color? }` |
 | `PATCH` | `/v1/calendars/:id` | Rename / recolor |
 | `DELETE` | `/v1/calendars/:id` | Delete calendar + all its events |
+| `GET` `POST` `DELETE` | `/v1/calendars/offers[/:id]` | Calendars others offered: list, add, decline or leave |
+| `GET` `POST` `PATCH` `DELETE` | `/v1/calendars/:id/shares[/:shareId]` | People it is shared with (`freeBusy`, `reader`, `writer`, `manager`) |
+| `GET` `POST` `DELETE` | `/v1/calendars/:id/feed` | The secret iCal address |
+| `GET` | `/v1/calendars/:id/export.ics` | Download the calendar |
+| `GET` | `/v1/feeds/:token/calendar.ics` | Public: the secret address itself |
 
 ### Events
 
@@ -242,9 +260,24 @@ A signed-in user can delete their account from the account menu (type `DELETE` t
 | `GET` | `/v1/events/:id` | Get a single event |
 | `POST` | `/v1/events` | Create |
 | `PATCH` | `/v1/events/:id?scope=` | Update (`scope`: `this`/`following`/`all`) |
-| `DELETE` | `/v1/events/:id?scope=` | Delete (`scope`: `this`/`following`/`all`) |
+| `DELETE` | `/v1/events/:id?scope=` | Delete (`scope`: `this`/`following`/`all`); whole events go to the trash |
+| `POST` | `/v1/events/:id/restore` | Bring back from the trash |
+| `POST` | `/v1/events/:id/rsvp` | Answer an invitation |
+| `POST` | `/v1/events/:id/invitations` | Invite more people |
+| `POST` | `/v1/events/import` | Import up to 50 events, skipping ones already there |
+| `GET` `DELETE` | `/v1/trash[/:id]` | List, empty, or delete one for good |
+| `POST` | `/v1/freebusy` | Busy times of people who share a calendar with you |
 
-All routes require the auth cookie. Swagger docs available at `/v1/docs` in dev.
+### Other
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` `PATCH` | `/v1/settings` | Settings of the signed-in user |
+| `GET` `POST` `PATCH` `DELETE` | `/v1/booking-pages[/:id]` | Appointment schedules |
+| `GET` `POST` | `/v1/booking/:slug`, `/v1/booking/:slug/slots` | Public: details, free times, book |
+| `GET` `POST` | `/v1/invitations/:token[/rsvp]` | Public: an invitation from an email |
+
+All routes require the auth cookie unless marked public. Swagger docs available at `/v1/docs` in dev.
 
 ---
 
@@ -322,6 +355,12 @@ CI status is required to pass before merging to `main`.
 | `w` | Week view |
 | `m` | Month view |
 | `y` | Year view |
+| `a` | Schedule view |
+| `x` | 4 day view |
+| `/` | Search |
+| `z` | Undo the last change |
+| `s` | Settings |
+| `?` | Show the shortcuts |
 | `c` | Create new event |
 | `←` / `p` / `k` | Previous period |
 | `→` / `n` / `j` | Next period |

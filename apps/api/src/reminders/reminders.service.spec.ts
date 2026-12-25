@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { RemindersService } from './reminders.service';
+import { GlobalLimiter } from '../common/rate-limit/global-limiter.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
 import { SchedulerLockService } from '../scheduler/scheduler-lock.service';
@@ -48,6 +49,7 @@ describe('RemindersService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         RemindersService,
+        { provide: GlobalLimiter, useValue: new GlobalLimiter() },
         { provide: PrismaService, useValue: prisma },
         { provide: MailerService, useValue: mailer },
         {
@@ -152,7 +154,9 @@ describe('RemindersService', () => {
     const where = prisma.event.findMany.mock.calls[0][0].where;
     expect(where.calendar).toEqual({ owner: { isDemo: false } });
     // Not over yet (an end-anchored reminder fires while the event runs) ...
-    expect(where.endAt.gte).toEqual(now);
+    expect(where.OR[0]).toEqual({ recurrenceRule: null, endAt: { gte: now } });
+    // Nothing from the trash, and no finished task.
+    expect(where).toMatchObject({ deletedAt: null, completedAt: null });
     // ... and not further off than the look-ahead.
     expect(where.startAt.lte.getTime()).toBeGreaterThan(now.getTime());
   });

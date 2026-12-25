@@ -12,6 +12,13 @@ export type EventDraft = {
   guests: Array<string | { email: string; permissions?: string[] }>;
   location: string;
   calendarId?: string;
+  /** Set when an event is duplicated. */
+  description?: string;
+  recurrence?: string | null;
+  ownColor?: string | null;
+  notifications?: NotificationItem[];
+  addMeeting?: boolean;
+  isTask?: boolean;
 };
 
 const KEY = 'calclone:event-draft';

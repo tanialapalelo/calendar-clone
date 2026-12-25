@@ -8,7 +8,31 @@ type ShortcutHandlers = {
   onNext: () => void;
   onChangeView: (v: CalendarView) => void;
   onNewEvent: () => void;
+  onSearch?: () => void;
+  onHelp?: () => void;
+  /** Undoes the last change that can be undone. */
+  onUndo?: () => void;
+  onSettings?: () => void;
+  enabled?: boolean;
 };
+
+/** What the help dialog lists. */
+export const SHORTCUTS: [keys: string, what: string][] = [
+  ['c', 'Create an event'],
+  ['t', 'Go to today'],
+  ['j or n', 'Next period'],
+  ['k or p', 'Previous period'],
+  ['d', 'Day view'],
+  ['w', 'Week view'],
+  ['m', 'Month view'],
+  ['x', '4 day view'],
+  ['a', 'Schedule view'],
+  ['y', 'Year view'],
+  ['/', 'Search'],
+  ['z', 'Undo the last change'],
+  ['s', 'Settings'],
+  ['?', 'Show this list'],
+];
 
 /**
  * Global keyboard shortcuts matching Google Calendar:
@@ -20,11 +44,14 @@ type ShortcutHandlers = {
  *   p / k    → Previous period
  *   n / j    → Next period
  *   c        → Create new event
+ *   (the full list is SHORTCUTS)
  */
 export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
   const { onToday, onPrev, onNext, onChangeView, onNewEvent } = handlers;
+  const { onSearch, onHelp, onUndo, onSettings, enabled = true } = handlers;
 
   useEffect(() => {
+    if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       // Skip if focus is inside an input / textarea / select / contenteditable
       const target = e.target as HTMLElement;
@@ -81,10 +108,45 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
           e.preventDefault();
           onNewEvent();
           break;
+        case 'x':
+          e.preventDefault();
+          onChangeView('4day');
+          break;
+        case 'a':
+          e.preventDefault();
+          onChangeView('schedule');
+          break;
+        case '/':
+          e.preventDefault();
+          onSearch?.();
+          break;
+        case '?':
+          e.preventDefault();
+          onHelp?.();
+          break;
+        case 'z':
+          e.preventDefault();
+          onUndo?.();
+          break;
+        case 's':
+          e.preventDefault();
+          onSettings?.();
+          break;
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onToday, onPrev, onNext, onChangeView, onNewEvent]);
+  }, [
+    onToday,
+    onPrev,
+    onNext,
+    onChangeView,
+    onNewEvent,
+    onSearch,
+    onHelp,
+    onUndo,
+    onSettings,
+    enabled,
+  ]);
 }

@@ -58,9 +58,15 @@ export function applyExceptionToInstance(
     endDate: nextEndDate,
     timeZone: ex.timeZone ?? instance.timeZone,
     color: ex.color ?? instance.color,
-    guests: ex.guests ?? instance.guests,
     notifications: ex.notifications ?? instance.notifications,
     visibility: ex.visibility ?? instance.visibility,
     busyStatus: ex.busyStatus ?? instance.busyStatus,
+    // '' means the meeting was removed from this one occurrence.
+    meetingProvider: ex.meetingProvider ?? instance.meetingProvider,
+    meetingUrl:
+      ex.meetingUrl === '' ? null : (ex.meetingUrl ?? instance.meetingUrl),
+    meetingData: ex.meetingData ?? instance.meetingData,
+    // Ticking off one occurrence of a repeating task leaves the others open.
+    completedAt: ex.completedAt,
   };
 }

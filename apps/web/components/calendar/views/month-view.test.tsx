@@ -27,7 +27,7 @@ describe('MonthView', () => {
     <MonthView
       date={new Date(2026, 11, 22)}
       events={[standup, retreat]}
-      onCreate={noop}
+      onCreateEvent={noop}
       onOpenEvent={noop}
     />
   );

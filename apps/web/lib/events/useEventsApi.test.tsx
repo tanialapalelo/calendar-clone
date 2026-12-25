@@ -49,4 +49,18 @@ describe('useEventsApi load errors', () => {
     await waitFor(() => expect(result.current.unauthorized).toBe(true));
     expect(result.current.loadFailed).toBe(false);
   });
+
+  it('shows the period on screen after an undo made in another one', async () => {
+    listEvents.mockResolvedValue([]);
+    const next = { from: new Date('2027-01-01'), to: new Date('2027-02-01') };
+    const { result, rerender } = renderHook((r) => useEventsApi(r), { initialProps: range });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const undoFromBefore = result.current.mutate;
+    rerender(next);
+    await waitFor(() => expect(listEvents).toHaveBeenLastCalledWith(next));
+    await act(async () => {
+      await undoFromBefore(async () => null);
+    });
+    expect(listEvents).toHaveBeenLastCalledWith(next);
+  });
 });

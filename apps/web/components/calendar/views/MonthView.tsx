@@ -1,228 +1,223 @@
 'use client';
 
-import { addDays, format, parseISO, startOfDay } from 'date-fns';
-import { CircleIcon, Grid2X2Icon } from 'lucide-react';
-import { resolveRsvpVisuals } from '@/components/calendar/events/rsvpVisuals';
+import { format, getWeek, isSameDay, isSameMonth, parseISO } from 'date-fns';
+import { CheckCircle2Icon, CircleIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { daysOfWeek } from '@/constants';
-import { eventsForDay } from '@/lib/events/day';
-import { getEventLayoutRange } from '@/lib/events/layout-range';
-import { isBarEventInMonth } from '@/lib/events/month-classify';
-import { buildWeekBarLayout } from '@/lib/events/month-week-segments';
-import { generateMonthGrid } from '@/lib/month-grid';
-import { useMemo } from 'react';
+import { eventBlock, resolveRsvpVisuals } from '@/components/calendar/events/rsvpVisuals';
+import { isPast } from '@/lib/events/day';
+import { layoutMonthWeek } from '@/lib/events/month-lanes';
+import { moveByDays } from '@/lib/events/move';
+import { dayKey, useDayDrag } from '@/lib/hooks/useDayDrag';
 import { useIsMobile } from '@/lib/hooks/useIsMobile';
+import { useNow } from '@/lib/hooks/useNow';
+import { generateMonthGrid } from '@/lib/month-grid';
+import { formatTime, useSettings } from '@/lib/settings/useSettings';
+import type { ViewProps } from './view-props';
 
-export function MonthView(props: {
-  date: Date;
-  events: CalendarEvent[];
-  onSelectDate?: (d: Date) => void;
-  onCreate: (d: Date) => void;
-  onOpenEvent: (id: string, rect: DOMRect) => void;
-  onOpenDayPopover?: (d: Date, rect: DOMRect) => void;
-}) {
-  const { date, events, onSelectDate, onCreate, onOpenEvent, onOpenDayPopover } = props;
+const LINE = 22;
+/** Room above the events for the day number. */
+const TOP = 34;
 
-  const cells = useMemo(() => generateMonthGrid(date), [date]);
-  const weeks = useMemo(
-    () =>
-      Array.from({ length: Math.ceil(cells.length / 7) }, (_, w) => cells.slice(w * 7, w * 7 + 7)),
-    [cells],
+export function MonthView({
+  date,
+  events,
+  onSelectDate,
+  onCreateEvent,
+  onMoveEvent,
+  onOpenEvent,
+  onOpenDayPopover,
+}: ViewProps & { onOpenDayPopover?: (d: Date, rect: DOMRect) => void }) {
+  const { weekStart, showWeekends, showWeekNumbers, timeFormat, dimPastEvents } =
+    useSettings().settings;
+  const isMobile = useIsMobile();
+  const now = useNow();
+
+  const weeks = useMemo(() => {
+    const cells = generateMonthGrid(date, undefined, weekStart).map((c) => c.date);
+    return (
+      Array.from({ length: 6 }, (_, w) => cells.slice(w * 7, w * 7 + 7))
+        // Only the weeks this month is in: four, five or six.
+        .filter((week) => week.some((d) => isSameMonth(d, date)))
+        .map((week) => week.filter((d) => showWeekends || (d.getDay() !== 0 && d.getDay() !== 6)))
+    );
+  }, [date, weekStart, showWeekends]);
+
+  // As many events per day as the window has room for.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyHeight, setBodyHeight] = useState(0);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setBodyHeight(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const lines = Math.max(
+    isMobile ? 2 : 3,
+    Math.floor((bodyHeight / weeks.length - TOP - 2) / LINE),
   );
 
-  const isMobile = useIsMobile();
-  const ROW_HEIGHT = 18;
-  const ROW_GAP = 4;
-  const BAR_ROWS = 2;
-  // Phone cells are narrow, so show fewer rows and let "+N" cover the rest.
-  const TOTAL_ROWS = isMobile ? 3 : 4;
-  const OVERLAY_TOP = 44;
+  const drag = useDayDrag({
+    onMove: (ev, by) => onMoveEvent?.(moveByDays(ev, by)),
+    onCreate: (first, last) => onCreateEvent?.({ start: first, end: last, allDay: true }),
+  });
+
+  const columns = `repeat(${weeks[0]!.length}, minmax(0, 1fr))`;
+  const weekNumbers = showWeekNumbers && !isMobile;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[var(--gcal-border,#dadce0)] bg-white dark:border-gray-700 dark:bg-gray-900">
-      {/* Day of week headers */}
-      <div className="grid w-full grid-cols-7 border-b border-[var(--gcal-border,#dadce0)] text-center">
-        {daysOfWeek.map((day) => (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--gcal-border)] bg-[var(--bg-surface)]">
+      <div className={`grid ${weekNumbers ? 'pl-8' : ''}`} style={{ gridTemplateColumns: columns }}>
+        {weeks[0]!.map((d) => (
           <div
-            key={day}
-            className="py-2 text-[11px] font-medium tracking-wider text-[var(--gcal-text-muted,#70757a)] uppercase"
+            key={d.getDay()}
+            className="border-l border-[var(--gcal-border)] pt-2 text-center text-xs font-medium text-[var(--gcal-text-muted)] first:border-l-0"
           >
-            <span className="sm:hidden">{day.slice(0, 1)}</span>
-            <span className="hidden sm:inline">{day.slice(0, 3)}</span>
+            <span className="sm:hidden">{format(d, 'EEEEE')}</span>
+            <span className="hidden sm:inline">{format(d, 'EEE')}</span>
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1">
-        {weeks.map((weekCells, weekIdx) => {
-          const weekDates = weekCells.map((c) => c.date);
-
-          const weekStart = startOfDay(weekDates[0]);
-          const weekEnd = addDays(startOfDay(weekDates[6]), 1); // exclusive
-
-          const eventsForWeek = events.filter((ev) => {
-            const { startMs, endMsExclusive } = getEventLayoutRange(ev);
-            return endMsExclusive > weekStart.getTime() && startMs < weekEnd.getTime();
-          });
-
-          const { segments, laneCount } = buildWeekBarLayout(weekDates, eventsForWeek);
-
-          const lanesShown = Math.min(laneCount, BAR_ROWS);
-          const timedRowsPerDay = Math.max(0, TOTAL_ROWS - lanesShown);
-          const reservedOverlayHeight = BAR_ROWS * ROW_HEIGHT + Math.max(0, BAR_ROWS) * ROW_GAP;
-
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {weeks.map((week) => {
+          const { visible, hidden } = layoutMonthWeek(week, events, lines);
           return (
-            <div key={weekIdx} className="relative">
-              <div className="grid grid-cols-7">
-                {weekCells.map((cell, colIdx) => {
-                  const label = format(cell.date, 'd');
-                  const todayClass = cell.isToday
-                    ? 'inline-flex items-center justify-center rounded-full bg-[#0B57D0] text-white'
-                    : '';
-
-                  const dayAll = eventsForDay(eventsForWeek, cell.date);
-
-                  const timed = dayAll
-                    .filter((ev) => !isBarEventInMonth(ev))
-                    .sort((a, b) => parseISO(a.start).getTime() - parseISO(b.start).getTime());
-
-                  const visibleTimed = timed.slice(0, timedRowsPerDay);
-                  const hiddenTimed = Math.max(0, timed.length - visibleTimed.length);
-
-                  const hiddenBars = segments.filter(
-                    (s) =>
-                      s.lane >= lanesShown && colIdx >= s.startCol && colIdx < s.endColExclusive,
-                  ).length;
-
-                  const hiddenTotal = hiddenBars + hiddenTimed;
-
-                  return (
-                    <div
-                      key={cell.date.toISOString()}
-                      className="flex min-h-[60px] cursor-pointer flex-col border-r border-b border-[var(--gcal-border,#dadce0)] p-1 text-sm hover:bg-[var(--gcal-bg-hover,#f1f3f4)] sm:min-h-[120px] sm:p-2"
-                      onClick={() => onCreate(cell.date)}
-                    >
-                      <div className="flex items-center justify-center">
+            <div
+              key={dayKey(week[0]!)}
+              className="flex flex-1 border-b border-[var(--gcal-border)] last:border-b-0"
+              style={{ minHeight: TOP + LINE * (isMobile ? 2 : 3) }}
+            >
+              {weekNumbers && (
+                <div className="w-8 shrink-0 pt-2 text-center text-[11px] text-[var(--gcal-text-muted)]">
+                  {getWeek(week[0]!, { weekStartsOn: weekStart, firstWeekContainsDate: 4 })}
+                </div>
+              )}
+              <div className="relative min-w-0 flex-1">
+                <div className="absolute inset-0 grid" style={{ gridTemplateColumns: columns }}>
+                  {week.map((d) => {
+                    const isToday = isSameDay(d, now);
+                    return (
+                      <div
+                        key={dayKey(d)}
+                        data-day={dayKey(d)}
+                        onPointerDown={(e) => drag.begin(e, null)}
+                        onClick={() => {
+                          if (!drag.wasDragged()) onCreateEvent?.({ start: d, allDay: true });
+                        }}
+                        className={`border-l border-[var(--gcal-border)] pt-1 text-center first:border-l-0 ${drag.isOver(d) ? 'bg-blue-50 dark:bg-blue-950' : ''}`}
+                      >
                         <button
                           type="button"
-                          aria-label={format(cell.date, 'EEEE, MMMM d')}
-                          className={`${todayClass} h-7 w-7`}
+                          aria-label={format(d, 'EEEE, MMMM d')}
+                          onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectDate?.(cell.date);
+                            onSelectDate?.(d);
                           }}
+                          className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1 text-xs font-medium ${
+                            isToday
+                              ? 'bg-[#1a73e8] text-white'
+                              : `hover:bg-[var(--gcal-bg-hover)] ${isSameMonth(d, date) ? 'text-[var(--gcal-text)]' : 'text-[var(--gcal-text-muted)]'}`
+                          }`}
                         >
-                          {label}
+                          {d.getDate() === 1 && !isMobile ? format(d, 'MMM d') : format(d, 'd')}
                         </button>
                       </div>
+                    );
+                  })}
+                </div>
 
-                      <div style={{ height: reservedOverlayHeight }} />
-
-                      <div className="relative mt-1 space-y-1 text-left">
-                        {visibleTimed.map((ev) => {
-                          const isNotEvent = ev.isTask ? (
-                            <CircleIcon size={8} />
-                          ) : ev.isAppointment ? (
-                            <Grid2X2Icon size={8} />
-                          ) : null;
-
-                          const openId = ev.id;
-
-                          // RSVP visuals for visible timed events in month cells
-                          const rv = resolveRsvpVisuals(ev);
-                          const { background: bgStyle, titleClass, textColorClass } = rv;
-
-                          return (
-                            <button
-                              type="button"
-                              key={ev.id}
-                              className={`flex w-full cursor-pointer items-center gap-1 truncate rounded px-1 text-left text-[11px] hover:bg-gray-200 sm:gap-2 dark:hover:bg-gray-700 ${textColorClass}`}
-                              title={ev.title}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                onOpenEvent(openId, rect);
-                              }}
-                              style={{ background: bgStyle }}
-                            >
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                style={{ background: ev.color ?? '#039BE5' }}
-                              />
-                              <span className="hidden shrink-0 text-white sm:inline">
-                                {format(parseISO(ev.start), 'h:mma').toLowerCase()}
-                              </span>
-                              <div className="flex min-w-0 items-center gap-1">
-                                {isNotEvent}
-                                <span className={`truncate ${titleClass}`}>{ev.title}</span>
-                              </div>
-                            </button>
-                          );
-                        })}
-
-                        {hiddenTotal > 0 && (
-                          <button
-                            type="button"
-                            className="relative mt-1 w-full rounded px-1 py-0.5 text-left text-xs font-semibold text-gray-900 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-700"
-                            onClick={(clickEvt) => {
-                              clickEvt.stopPropagation();
-                              if (onOpenDayPopover) {
-                                const rect = clickEvt.currentTarget.getBoundingClientRect();
-                                onOpenDayPopover(cell.date, rect);
-                              }
-                            }}
-                          >
-                            <span className="hidden sm:inline">{hiddenTotal} more</span>
-                            <span className="sm:hidden">+{hiddenTotal}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="absolute inset-x-0 px-1" style={{ top: OVERLAY_TOP }}>
                 <div
-                  className="grid grid-cols-7"
-                  style={{ gridAutoRows: `${ROW_HEIGHT}px`, rowGap: `${ROW_GAP}px` }}
+                  className="pointer-events-none absolute inset-x-0 grid"
+                  style={{ top: TOP, gridTemplateColumns: columns, gridAutoRows: `${LINE}px` }}
                 >
-                  {segments
-                    .filter((s) => s.lane < lanesShown)
-                    .map((s) => {
-                      const roundedLeft = !s.continuesFromPrevWeek;
-                      const roundedRight = !s.continuesToNextWeek;
-
-                      const leftCapClass = roundedLeft ? 'rounded-l-full' : 'rounded-l-none';
-                      const rightCapClass = roundedRight ? 'rounded-r-full' : 'rounded-r-none';
-
-                      const ev = s.event as CalendarEvent & { color?: string };
-                      const rv = resolveRsvpVisuals(ev);
-                      const { background: bg, borderLeft, titleClass, textColorClass } = rv;
-                      const openId = ev.id;
-
-                      return (
-                        <button
-                          type="button"
-                          key={`${s.event.id}-${weekIdx}-${s.startCol}-${s.lane}`}
-                          className={`pointer-events-auto relative flex items-center truncate px-2 text-left text-[11px] font-medium ${textColorClass} hover:bg-[#0090d6] ${leftCapClass} ${rightCapClass}`}
-                          style={{
-                            gridColumn: `${s.startCol + 1} / ${s.endColExclusive + 1}`,
-                            gridRow: `${s.lane + 1}`,
-                            background: bg,
-                            borderLeft: borderLeft,
-                          }}
-                          title={s.event.title}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            onOpenEvent(openId, rect);
-                          }}
+                  {visible.map((i) => {
+                    const ev = i.event;
+                    const start = parseISO(ev.start);
+                    const Icon = ev.completedAt ? CheckCircle2Icon : CircleIcon;
+                    const past = dimPastEvents && isPast(ev, now);
+                    const look = eventBlock(ev, past);
+                    return (
+                      <button
+                        key={`${ev.id}-${i.startCol}`}
+                        type="button"
+                        title={ev.title}
+                        onPointerDown={(e) => drag.begin(e, ev)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!drag.wasDragged())
+                            onOpenEvent(ev.id, e.currentTarget.getBoundingClientRect());
+                        }}
+                        className={[
+                          'pointer-events-auto mx-0.5 mb-0.5 flex min-w-0 items-center gap-1 overflow-hidden px-1.5 text-left text-xs sm:mx-1',
+                          drag.dragging?.id === ev.id
+                            ? 'opacity-40'
+                            : past && !i.bar
+                              ? 'opacity-70'
+                              : '',
+                          i.bar
+                            ? `${look.textClass} font-medium ${i.continuesFromPrevWeek ? '' : 'rounded-l-md'} ${i.continuesToNextWeek ? '' : 'rounded-r-md'}`
+                            : 'rounded-md text-[var(--gcal-text)] hover:bg-[var(--gcal-bg-hover)]',
+                        ].join(' ')}
+                        style={{
+                          ...(i.bar ? look.style : {}),
+                          gridColumn: `${i.startCol + 1} / ${i.endColExclusive + 1}`,
+                          gridRow: i.lane + 1,
+                        }}
+                      >
+                        {ev.isTask ? (
+                          <Icon
+                            size={12}
+                            className="shrink-0"
+                            aria-hidden="true"
+                            style={i.bar ? undefined : { color: ev.color }}
+                          />
+                        ) : (
+                          !i.bar && (
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={
+                                resolveRsvpVisuals(ev).isOutline
+                                  ? { border: `1px solid ${ev.color}` }
+                                  : { background: ev.color }
+                              }
+                            />
+                          )
+                        )}
+                        {!ev.allDay && (
+                          <span className="hidden shrink-0 sm:inline">
+                            {formatTime(start, timeFormat, true)}
+                          </span>
+                        )}
+                        <span
+                          className={`truncate ${i.bar ? '' : 'font-medium'} ${look.titleClass}`}
                         >
-                          <span className={titleClass + ' truncate'}>{s.event.title}</span>
-                        </button>
-                      );
-                    })}
+                          {ev.title}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {hidden.map((n, col) =>
+                    n > 0 ? (
+                      <button
+                        key={`more-${col}`}
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenDayPopover?.(week[col]!, e.currentTarget.getBoundingClientRect());
+                        }}
+                        className="pointer-events-auto mx-0.5 mb-0.5 truncate rounded-md px-1.5 text-left text-xs font-medium text-[var(--gcal-text)] hover:bg-[var(--gcal-bg-hover)] sm:mx-1"
+                        style={{ gridColumn: col + 1, gridRow: lines }}
+                      >
+                        <span className="sm:hidden">+{n}</span>
+                        <span className="hidden sm:inline">{n} more</span>
+                      </button>
+                    ) : null,
+                  )}
                 </div>
               </div>
             </div>

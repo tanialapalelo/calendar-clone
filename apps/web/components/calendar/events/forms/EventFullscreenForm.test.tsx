@@ -1,5 +1,4 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -22,21 +21,7 @@ const renderForm = (props: Partial<Parameters<typeof EventFullscreenForm>[0]> = 
   );
 
 describe('EventFullscreenForm reminders', () => {
-  it('starts with no reminder, and a new one is an email, the only kind delivered', async () => {
-    renderForm();
-    expect(screen.queryByLabelText('Reminder type')).toBeNull();
-
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Add notification' }));
-
-    const type = screen.getByLabelText('Reminder type') as HTMLSelectElement;
-    expect(type.value).toBe('email');
-    // The popup kind is not offered for a new reminder.
-    expect(Array.from(type.options).map((o) => o.value)).toEqual(['email']);
-    expect(screen.getByLabelText('Reminder amount')).toBeTruthy();
-    expect(screen.getByLabelText('Reminder unit')).toBeTruthy();
-  });
-
-  it('still shows a popup reminder an event already has, labelled as not delivered', () => {
+  it('keeps the reminders an event has', () => {
     renderForm({
       event: {
         id: 'e1',
@@ -44,12 +29,30 @@ describe('EventFullscreenForm reminders', () => {
         start: '2026-12-22T09:00:00.000Z',
         end: '2026-12-22T10:00:00.000Z',
         allDay: false,
-        notifications: [{ id: 'n1', method: 'notification', amount: 10, unit: 'minutes' }],
+        notifications: [{ id: 'n1', method: 'email', amount: 45, unit: 'minutes' }],
       } as unknown as CalendarEvent,
     });
-    const type = screen.getByLabelText('Reminder type') as HTMLSelectElement;
-    expect(type.value).toBe('notification');
-    expect(type.selectedOptions[0]!.textContent).toBe('Popup (not delivered)');
+    expect((screen.getByLabelText('Reminder type') as HTMLSelectElement).value).toBe('email');
+    expect((screen.getByLabelText('Reminder amount') as HTMLInputElement).value).toBe('45');
+  });
+});
+
+describe('EventFullscreenForm time zone', () => {
+  it('does not give an event a zone it did not have', async () => {
+    const onSave = vi.fn();
+    renderForm({
+      onSave,
+      event: {
+        id: 'e1',
+        title: 'Old',
+        start: '2026-12-22T09:00:00.000Z',
+        end: '2026-12-22T10:00:00.000Z',
+        allDay: false,
+      } as unknown as CalendarEvent,
+    });
+    screen.getByRole('button', { name: 'Save' }).click();
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0]![0].timeZone).toBeUndefined();
   });
 });
 

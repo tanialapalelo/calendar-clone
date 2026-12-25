@@ -1,4 +1,4 @@
-import { addDays, parseISO, startOfDay } from 'date-fns';
+import { addDays, differenceInCalendarDays, parseISO, startOfDay } from 'date-fns';
 import { isBarEventInMonth } from './month-classify';
 
 export type WeekBarSegment = {
@@ -27,7 +27,7 @@ function dateOnlyStartMs(value: string) {
 
 export function buildWeekBarLayout(weekDates: Date[], events: CalendarEvent[]) {
   const weekStart = startOfDay(weekDates[0]).getTime();
-  const weekEnd = startOfDay(addDays(weekDates[6], 1)).getTime(); // exclusive
+  const weekEnd = startOfDay(addDays(weekDates[weekDates.length - 1], 1)).getTime(); // exclusive
 
   const candidates = events.filter(isBarEventInMonth);
 
@@ -41,19 +41,19 @@ export function buildWeekBarLayout(weekDates: Date[], events: CalendarEvent[]) {
 
       if (!intersectsRange(rawStart, rawEndExclusive, weekStart, weekEnd)) return null;
 
-      const DAY_MS = 86400000;
-
       const segStart = Math.max(rawStart, weekStart);
       const segEndExclusive = Math.min(rawEndExclusive, weekEnd);
 
-      const startCol = Math.max(0, Math.min(6, Math.floor((segStart - weekStart) / DAY_MS)));
+      // Calendar days, not 24-hour steps: a week with a clock change has a
+      // 23 or 25 hour day in it. Columns can skip days (hidden weekends).
+      const startDay = differenceInCalendarDays(segStart, weekStart);
 
       const segEndInclusive = Math.max(segStart, segEndExclusive - 1);
-      const lastDayIdx = Math.max(
-        0,
-        Math.min(6, Math.floor((segEndInclusive - weekStart) / DAY_MS)),
-      );
-      const endColExclusive = lastDayIdx + 1;
+      const lastDay = differenceInCalendarDays(segEndInclusive, weekStart);
+      const cols = weekDates.map((d) => differenceInCalendarDays(d, weekStart));
+      const startCol = cols.findIndex((c) => c >= startDay);
+      const endColExclusive = cols.filter((c) => c <= lastDay).length;
+      if (startCol < 0 || endColExclusive <= startCol) return null;
 
       return {
         event: ev,

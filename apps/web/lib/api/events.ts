@@ -33,6 +33,16 @@ export type ApiEvent = {
   isRecurringInstance: boolean;
   createdAt: string;
   updatedAt: string;
+  kind?: 'event' | 'task';
+  completedAt?: string | null;
+  scheduleId?: string | null;
+  access?: CalendarEvent['access'];
+  canEdit?: boolean;
+  canInvite?: boolean;
+  canSeeGuests?: boolean;
+  organizer?: { email: string; name: string | null } | null;
+  myRsvp?: string | null;
+  deletedAt?: string;
 };
 
 export type RecurrenceScope = 'this' | 'following' | 'all';
@@ -56,15 +66,8 @@ export function normalizeRuleOnly(rule: string | null | undefined): string | nul
 
 /** Maps the raw API event shape to the UI CalendarEvent type. */
 export function apiEventToCalendarEvent(ev: ApiEvent, currentUserEmail?: string): CalendarEvent {
-  // Determine RSVP for the current user (if present in attendees)
-  const userAtt = (ev.attendees ?? []).find((a) => a.email === currentUserEmail);
-  const userRsvp = userAtt ? userAtt.rsvp : undefined;
-  // If guests is an object with lighterColor metadata, prefer that for color
-  const guestsMeta =
-    ev.guests && typeof ev.guests === 'object' && !Array.isArray(ev.guests)
-      ? (ev.guests as Record<string, unknown>)
-      : undefined;
-  const lighterColor = guestsMeta?.lighterColor as string | undefined | null;
+  const userRsvp =
+    ev.myRsvp ?? (ev.attendees ?? []).find((a) => a.email === currentUserEmail)?.rsvp;
 
   return {
     id: ev.id,
@@ -79,24 +82,24 @@ export function apiEventToCalendarEvent(ev: ApiEvent, currentUserEmail?: string)
     location: ev.location ?? undefined,
     recurrence: ev.recurrenceRule ?? null,
     timeZone: ev.recurrenceTimeZone ?? ev.timeZone ?? undefined,
-    // If the backend stored invitation metadata (recipient copy), prefer
-    // the lighterColor provided there so the recipient sees a softer background.
-    color: lighterColor ?? ev.color ?? '#0B57D0',
+    color: ev.color ?? '#0B57D0',
+    ownColor: ev.color,
+    isTask: ev.kind === 'task',
+    completedAt: ev.completedAt ?? null,
+    isAppointment: !!ev.scheduleId,
+    access: ev.access,
+    canEdit: ev.canEdit,
+    canInvite: ev.canInvite,
+    canSeeGuests: ev.canSeeGuests,
+    organizer: ev.organizer,
     recurringEventId: ev.recurringEventId ?? undefined,
     originalStartAt: ev.originalStartAt ?? undefined,
     isRecurringInstance: ev.isRecurringInstance,
     guests: ev.guests ?? ev.attendees?.map((a) => a.email) ?? undefined,
     attendees: ev.attendees ?? undefined,
     userRsvp,
-    // expose meetingUrl to the calendar UI so the popover/full editor can show a Join action
-    // (CalendarEvent keeps a compact shape; components that need meetingUrl will access it via this property)
     meetingUrl: ev.meetingUrl ?? undefined,
-    // Note: attendees remain available on the raw ApiEvent when needed via
-    // the fetch response; CalendarEvent keeps the compact shape used by the
-    // calendar UI components.
-    // include attendees for UI components that may want RSVP/permissions
-    // cast to any so CalendarEvent keeps the simple shape; components can access attendees via ev.attendees if needed
-    // Note: where needed, we can extend CalendarEvent type to include attendees.
+    meetingProvider: ev.meetingProvider ?? undefined,
     notifications: ev.notifications ?? undefined,
     visibility: ev.visibility ?? 'default',
     busyStatus: ev.busyStatus ?? 'busy',
@@ -137,7 +140,7 @@ export function getEvent(id: string) {
   return apiFetch<ApiEvent>(`/v1/events/${encodeURIComponent(id)}`);
 }
 
-export function createEvent(input: {
+export type EventInput = {
   title: string;
   startAt: string;
   endAt: string;
@@ -146,63 +149,136 @@ export function createEvent(input: {
   endDate?: string;
   description?: string;
   location?: string;
-  color?: string;
+  /** Null follows the calendar's colour. */
+  color?: string | null;
   calendarId?: string;
   recurrenceRule?: string | null;
   timeZone?: string;
   recurrenceTimeZone?: string;
-  guests?: Array<string | { email: string; permissions?: string[] }>;
+  guests?: GuestInput[];
   notifications?: NotificationItem[];
   visibility?: 'public' | 'private' | 'default';
   busyStatus?: 'free' | 'busy';
-  // request a meeting to be generated (MVP: Jitsi)
+  /** Asks the server for a new meeting link. */
   addMeeting?: boolean;
+  /** Replaces a link there already is with the new one. */
+  regenerateMeeting?: boolean;
   meetingProvider?: string;
-  meetingUrl?: string;
+  /** Null removes the meeting. */
+  meetingUrl?: string | null;
   meetingData?: unknown;
-}) {
+  kind?: 'event' | 'task';
+  completed?: boolean;
+  /** False saves without sending guests an email. */
+  notifyGuests?: boolean;
+};
+
+/** The guests as the API takes them. An empty list is kept: it means "nobody". */
+export function guestsForApi(guests: unknown): GuestInput[] | undefined {
+  if (!Array.isArray(guests)) return undefined;
+  return guests.flatMap((g: unknown): GuestInput[] => {
+    if (typeof g === 'string') return g.trim() ? [g.trim()] : [];
+    if (!g || typeof g !== 'object') return [];
+    const { email, permissions } = g as { email?: unknown; permissions?: unknown };
+    if (typeof email !== 'string' || !email.trim()) return [];
+    return [
+      Array.isArray(permissions)
+        ? { email: email.trim(), permissions: permissions.map(String) }
+        : { email: email.trim() },
+    ];
+  });
+}
+
+/** What both saving and creating send for an event. One place, so no field gets lost in one of them. */
+export function toEventInput(evt: CalendarEvent): EventInput {
+  return {
+    title: evt.title,
+    startAt: evt.start,
+    endAt: evt.end,
+    allDay: evt.allDay,
+    startDate: evt.allDay ? (evt.startDate ?? evt.start.slice(0, 10)) : undefined,
+    endDate: evt.allDay ? (evt.endDate ?? evt.end.slice(0, 10)) : undefined,
+    description: evt.description ?? '',
+    location: evt.location ?? '',
+    color: evt.ownColor === undefined ? evt.color : evt.ownColor,
+    calendarId: evt.calendarId || undefined,
+    recurrenceRule: normalizeRuleOnly(evt.recurrence ?? null),
+    guests: guestsForApi(evt.guests),
+    notifications: evt.notifications,
+    visibility: evt.visibility,
+    busyStatus: evt.busyStatus,
+    addMeeting: evt.addMeeting ?? undefined,
+    meetingProvider: evt.meetingProvider ?? undefined,
+    meetingUrl: evt.meetingUrl,
+    meetingData: evt.meetingData ?? undefined,
+  };
+}
+
+export function createEvent(input: EventInput) {
   return apiFetch<ApiEvent>('/v1/events', {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
-export function updateEvent(
-  id: string,
-  input: Partial<{
-    title: string;
-    startAt: string;
-    endAt: string;
-    allDay: boolean;
-    startDate: string;
-    endDate: string;
-    description: string;
-    location: string;
-    color: string | null;
-    recurrenceRule: string | null;
-    timeZone: string;
-    recurrenceTimeZone: string;
-    guests: Array<string | { email: string; permissions?: string[] }>;
-    notifications: NotificationItem[];
-    visibility: 'public' | 'private' | 'default';
-    busyStatus: 'free' | 'busy';
-    addMeeting?: boolean;
-    meetingProvider?: string;
-    meetingUrl?: string;
-    meetingData?: unknown;
-  }>,
-  scope?: RecurrenceScope,
-) {
+const eventPath = (id: string, suffix = '') => `/v1/events/${encodeURIComponent(id)}${suffix}`;
+
+export function updateEvent(id: string, input: Partial<EventInput>, scope?: RecurrenceScope) {
   const qs = scope ? `?scope=${encodeURIComponent(scope)}` : '';
-  return apiFetch<ApiEvent>(`/v1/events/${encodeURIComponent(id)}${qs}`, {
+  return apiFetch<ApiEvent>(eventPath(id, qs), {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
 }
 
-export function deleteEvent(id: string, scope?: RecurrenceScope) {
-  const qs = scope ? `?scope=${encodeURIComponent(scope)}` : '';
-  return apiFetch<void>(`/v1/events/${encodeURIComponent(id)}${qs}`, {
-    method: 'DELETE',
+export function deleteEvent(id: string, scope?: RecurrenceScope, notifyGuests = true) {
+  const params = new URLSearchParams();
+  if (scope) params.set('scope', scope);
+  if (!notifyGuests) params.set('notify', 'false');
+  const qs = params.size ? `?${params.toString()}` : '';
+  return apiFetch<void>(eventPath(id, qs), { method: 'DELETE' });
+}
+
+/** Undo a delete: an event in the trash, or one occurrence of a series. */
+export function restoreEvent(id: string) {
+  return apiFetch<ApiEvent>(eventPath(id, '/restore'), { method: 'POST' });
+}
+
+export function rsvpToEvent(id: string, rsvp: 'accepted' | 'declined' | 'tentative') {
+  return apiFetch<ApiEvent>(eventPath(id, '/rsvp'), {
+    method: 'POST',
+    body: JSON.stringify({ rsvp }),
+  });
+}
+
+export function nextOccurrence(id: string) {
+  return apiFetch<ApiEvent>(eventPath(id, '/next'));
+}
+
+export type ImportTally = { created: number; skipped: number; failed: number };
+
+export function importEventsBatch(events: unknown[]) {
+  return apiFetch<ImportTally>('/v1/events/import', {
+    method: 'POST',
+    body: JSON.stringify({ events }),
+  });
+}
+
+export type FreeBusy = {
+  email: string;
+  /** False when this person has not shared a calendar with you. */
+  known: boolean;
+  busy: { start: string; end: string }[];
+};
+
+export function freeBusy(emails: string[], from: Date, to: Date, excludeEventId?: string) {
+  return apiFetch<FreeBusy[]>('/v1/freebusy', {
+    method: 'POST',
+    body: JSON.stringify({
+      emails,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      excludeEventId,
+    }),
   });
 }

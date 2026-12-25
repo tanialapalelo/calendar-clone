@@ -143,4 +143,13 @@ assert_contains "an untrusted CF-Connecting-IP was ignored (loopback, last part 
 assert_contains "a trusted visitor address is logged with its last part blanked" "$log" " 1.2.3.0 "
 assert_not_contains "the full visitor address is never logged" "$log" "1.2.3.4"
 
+echo "nginx: secret addresses stay out of the other logs too"
+c 'http://calendar.madebytl.com/invitations/PLAINMARKER' >/dev/null
+assert_not_contains "the HTTPS redirect does not log them" "$(docker logs "$NAME" 2>&1)" "PLAINMARKER"
+# One curl for all of them, so that they come fast enough to be refused.
+out="$(c 'https://calendar.madebytl.com/v1/invitations/LINKMARKER789/[1-200]')"
+assert_contains "too many invitation requests are refused" "$out" "Too many requests"
+log="$(docker exec "$NAME" cat /var/log/nginx/calendar.error.log)"
+assert_not_contains "a refused request does not log them" "$log" "LINKMARKER"
+
 finish

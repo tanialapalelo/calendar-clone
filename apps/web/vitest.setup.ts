@@ -8,9 +8,14 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+import { resetCalendars } from '@/lib/calendars/useCalendarsApi';
+import { resetSettings } from '@/lib/settings/useSettings';
 
 afterEach(() => {
   cleanup();
+  // Shared between components on purpose, so not between tests.
+  resetCalendars();
+  resetSettings();
 });
 
 // matchMedia: jsdom doesn't implement it; useIsMobile / useTheme rely on it.
@@ -40,3 +45,9 @@ Object.defineProperty(window, 'ResizeObserver', {
 
 // scrollTo: jsdom logs a "Not implemented" error for window.scrollTo.
 window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+
+// No test reaches a server by accident: a request nobody mocked stays pending.
+vi.stubGlobal(
+  'fetch',
+  vi.fn(() => new Promise(() => {})),
+);

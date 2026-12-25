@@ -367,7 +367,10 @@ describe('Recurring event edits (e2e)', () => {
         .set('Cookie', cookie)
         .expect(200);
       expect(found.body).toEqual([]);
-      expect(await prisma.event.count({ where: { id: master.id } })).toBe(0);
+      // In the trash as a whole, not cut short.
+      const row = await prisma.event.findUnique({ where: { id: master.id } });
+      expect(row?.deletedAt).not.toBeNull();
+      expect(row?.recurrenceRule).toBe('FREQ=DAILY');
     });
   });
 });

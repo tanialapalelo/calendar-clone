@@ -1,65 +1,56 @@
-import { format, isSameMonth } from 'date-fns';
+'use client';
+
+import { format, isSameDay, isSameMonth } from 'date-fns';
+import { shortDaysOfWeek, weekdayOrder } from '@/constants';
+import { useNow } from '@/lib/hooks/useNow';
 import { generateMonthGrid } from '@/lib/month-grid';
-import { shortDaysOfWeek } from '@/constants';
-import { useState } from 'react';
+import { useSettings } from '@/lib/settings/useSettings';
 
 export function YearMiniView(props: {
   monthDate: Date;
   onPickMonth?: (date: Date) => void;
   onOpenDayPopover?: (date: Date, rect: DOMRect) => void;
 }) {
-  const { monthDate, onOpenDayPopover } = props;
-
-  const cells = generateMonthGrid(monthDate);
-  const [selectedDateIso, setSelectedDateIso] = useState<string | null>(null);
+  const { monthDate, onPickMonth, onOpenDayPopover } = props;
+  const { weekStart } = useSettings().settings;
+  const now = useNow();
+  const cells = generateMonthGrid(monthDate, undefined, weekStart);
 
   return (
-    <button type="button" className="w-full p-3 text-left">
-      <div className="mb-2 text-sm font-semibold text-gray-900 dark:text-[var(--gcal-text-muted,#70757a)]">
+    <section className="p-2" aria-label={format(monthDate, 'MMMM yyyy')}>
+      <button
+        type="button"
+        onClick={() => onPickMonth?.(monthDate)}
+        className="mb-1 rounded px-2 py-1 text-sm font-medium text-[var(--gcal-text)] hover:bg-[var(--gcal-bg-hover)]"
+      >
         {format(monthDate, 'MMMM')}
-      </div>
-      <div className="mx-auto grid grid-cols-7 gap-y-1 text-center text-[10px] text-gray-600 dark:text-gray-400">
-        {shortDaysOfWeek.map((d, i) => (
-          <div key={`${d}-${i}`} className="text-center font-semibold">
-            {d}
+      </button>
+      <div className="grid grid-cols-7 text-center text-[11px]">
+        {weekdayOrder(weekStart).map((d) => (
+          <div key={d} className="py-1 text-[var(--gcal-text-muted)]" aria-hidden="true">
+            {shortDaysOfWeek[d]}
           </div>
         ))}
-        {cells.map((cell) => {
-          const iso = cell.date.toISOString();
-          const isSelected = selectedDateIso === iso;
-          // Only highlight today/selected when the cell belongs to this month,
-          // not for overflow days from adjacent months
-          const belongsToMonth = isSameMonth(cell.date, monthDate);
-          const isToday = cell.isToday && belongsToMonth;
-
-          const base =
-            'mx-auto flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-center text-[var(--gcal-text,#3c4043)]';
-          const todayClass = isToday ? 'bg-[#0B57D0] font-bold text-white' : '';
-          const selectedClass = isSelected && !isToday ? 'bg-[#c2e7ff] font-semibold' : '';
-          const outsideClass = !belongsToMonth ? 'text-gray-300 dark:text-gray-500' : '';
-          const hoverClass =
-            !isToday && !isSelected ? 'hover:bg-[var(--gcal-bg-hover,#f1f3f4)]' : '';
-
-          const className = [base, todayClass, selectedClass, outsideClass, hoverClass]
-            .filter(Boolean)
-            .join(' ');
-
+        {cells.map(({ date }) => {
+          const inMonth = isSameMonth(date, monthDate);
+          const isToday = inMonth && isSameDay(date, now);
           return (
-            <div
-              key={iso}
-              className={className}
-              onClick={(clickEvt) => {
-                clickEvt.stopPropagation();
-                const rect = clickEvt.currentTarget.getBoundingClientRect();
-                setSelectedDateIso(iso);
-                onOpenDayPopover?.(cell.date, rect);
-              }}
+            <button
+              key={date.getTime()}
+              type="button"
+              aria-label={format(date, 'MMMM d, yyyy')}
+              onClick={(e) => onOpenDayPopover?.(date, e.currentTarget.getBoundingClientRect())}
+              className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full ${
+                isToday
+                  ? 'bg-[#1a73e8] font-medium text-white'
+                  : `hover:bg-[var(--gcal-bg-hover)] ${inMonth ? 'text-[var(--gcal-text)]' : 'text-[var(--gcal-text-muted)] opacity-60'}`
+              }`}
             >
-              {format(cell.date, 'd')}
-            </div>
+              {format(date, 'd')}
+            </button>
           );
         })}
       </div>
-    </button>
+    </section>
   );
 }

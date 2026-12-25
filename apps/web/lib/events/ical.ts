@@ -8,7 +8,7 @@ const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 function escapeICalText(value: string): string {
   return value
     .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\;')
+    .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
     .replace(/\r?\n/g, '\\n');
 }
@@ -173,6 +173,10 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 type Draft = {
   id?: string;
+  exdates?: string[];
+  /** Set on a single changed occurrence of a series. */
+  occurrence?: string;
+  cancelled?: boolean;
   title?: string;
   description?: string;
   location?: string;
@@ -207,6 +211,9 @@ function finish(d: Draft): CalendarEvent | null {
     location: d.location,
     recurrence: d.recurrence ?? null,
     color: d.color ?? '#0B57D0',
+    ownColor: d.color ?? null,
+    icalUid: d.id && (d.occurrence ? `${d.id}/${d.occurrence}` : d.id),
+    exdates: d.exdates,
   } as CalendarEvent;
   if (allDay) {
     event.startDate = ymd(start);
@@ -236,13 +243,29 @@ export function parseICS(ics: string): { events: CalendarEvent[]; skipped: numbe
   }
 
   let current: Draft | null = null;
+  // Parts inside an event (alarms) have descriptions of their own.
+  let nested = 0;
+  // Occurrences that were moved or cancelled on their own leave their series.
+  const replaced: { uid: string; at: string }[] = [];
 
   for (const raw of unfolded) {
     if (raw === 'BEGIN:VEVENT') {
       current = {};
+      nested = 0;
       continue;
     }
+    if (current && raw !== 'END:VEVENT' && /^(BEGIN|END):/.test(raw)) {
+      nested += raw.startsWith('BEGIN') ? 1 : -1;
+      continue;
+    }
+    if (nested > 0 && raw !== 'END:VEVENT') continue;
     if (raw === 'END:VEVENT') {
+      if (current?.id && current.occurrence)
+        replaced.push({ uid: current.id, at: current.occurrence });
+      if (current?.cancelled) {
+        current = null;
+        continue;
+      }
       const event = current ? finish(current) : null;
       if (event) events.push(event);
       else skipped++;
@@ -271,7 +294,19 @@ export function parseICS(ics: string): { events: CalendarEvent[]; skipped: numbe
         current.location = unescapeICalText(value);
         break;
       case 'X-COLOR':
-        current.color = value;
+        if (/^#[0-9a-f]{6}$/i.test(value.trim())) current.color = value.trim();
+        break;
+      case 'EXDATE':
+        for (const one of value.split(',')) {
+          const t = parseICalTime(prop, one);
+          if (t) (current.exdates ??= []).push(t.date.toISOString());
+        }
+        break;
+      case 'RECURRENCE-ID':
+        current.occurrence = parseICalTime(prop, value)?.date.toISOString();
+        break;
+      case 'STATUS':
+        current.cancelled = value.trim().toUpperCase() === 'CANCELLED';
         break;
       case 'RRULE':
         current.recurrence = value;
@@ -295,6 +330,10 @@ export function parseICS(ics: string): { events: CalendarEvent[]; skipped: numbe
     }
   }
 
+  for (const { uid, at } of replaced) {
+    const series = events.find((e) => e.icalUid === uid && e.recurrence);
+    if (series) series.exdates = [...(series.exdates ?? []), at];
+  }
   return { events, skipped };
 }
 

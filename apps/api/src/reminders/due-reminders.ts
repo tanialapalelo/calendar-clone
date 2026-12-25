@@ -55,3 +55,12 @@ export function computeDueReminders(
   }
   return due;
 }
+
+/** How long before an event its earliest email reminder goes out. */
+export function longestLeadMs(notifications: unknown): number {
+  if (!Array.isArray(notifications)) return 0;
+  return notifications
+    .filter((n) => isNotificationItem(n))
+    .filter((n) => n.method === 'email')
+    .reduce((max, n) => Math.max(max, n.amount * UNIT_MS[n.unit]), 0);
+}

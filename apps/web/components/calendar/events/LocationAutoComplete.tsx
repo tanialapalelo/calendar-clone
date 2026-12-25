@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { inputClass } from '@/components/calendar/events/fields/WhenFields';
 
 export type PlaceSuggestion = {
   place_id: string;
@@ -241,6 +242,8 @@ export default function LocationAutocomplete(props: {
         setOpen(false);
       }
     } else if (e.key === 'Escape') {
+      // Handled here, so the dialog around it stays open.
+      e.preventDefault();
       setOpen(false);
     }
   }
@@ -298,7 +301,7 @@ export default function LocationAutocomplete(props: {
             setOpen(true);
         }}
         onKeyDown={onKeyDown}
-        className="w-full rounded border px-3 py-2 text-sm"
+        className={`${inputClass} w-full`}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={open}
@@ -312,7 +315,7 @@ export default function LocationAutocomplete(props: {
         <div
           id="location-suggestions"
           role="listbox"
-          className="absolute z-50 mt-1 max-h-56 w-full overflow-auto rounded-md border bg-white shadow-sm dark:bg-gray-700"
+          className="absolute z-50 mt-1 max-h-56 w-full overflow-auto rounded-md border border-[var(--gcal-border)] bg-[var(--bg-surface)] shadow-lg"
         >
           {loading && suggestions.length === 0 ? (
             <div className="px-3 py-2 text-sm text-gray-500">Searching…</div>

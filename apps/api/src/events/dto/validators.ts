@@ -16,6 +16,19 @@ export function isTimeZone(value: unknown): boolean {
   }
 }
 
+const RULE_PART =
+  /^(FREQ|INTERVAL|COUNT|UNTIL|BYDAY|BYMONTHDAY|BYMONTH|BYSETPOS|WKST)=[A-Z0-9,+-]+$/i;
+
+/** Dates outside this range are typing mistakes, and expensive ones to expand. */
+export const MIN_YEAR = 1900;
+export const MAX_YEAR = 2200;
+
+export function isCalendarDate(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const year = new Date(value).getUTCFullYear();
+  return year >= MIN_YEAR && year <= MAX_YEAR;
+}
+
 /**
  * True for a recurrence rule the calendar can expand. An empty rule means "no
  * recurrence" and is allowed. Only daily to yearly rules are accepted: they
@@ -26,6 +39,10 @@ export function isRecurrenceRule(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const rule = normalizeRuleOnly(value);
   if (rule === null) return true;
+  // One line of known parts. BYHOUR and finer would multiply every day into
+  // thousands of occurrences, and the app never offers them.
+  const parts = rule.split(';').filter(Boolean);
+  if (!parts.every((p) => RULE_PART.test(p))) return false;
   try {
     const options = RRule.parseString(rule);
     new RRule(options);
@@ -33,6 +50,12 @@ export function isRecurrenceRule(value: unknown): boolean {
       options.freq === undefined ||
       options.freq === null ||
       options.freq > RRule.DAILY
+    ) {
+      return false;
+    }
+    if (
+      options.interval !== undefined &&
+      !(options.interval >= 1 && options.interval <= 999)
     ) {
       return false;
     }
@@ -58,6 +81,45 @@ export function isHttpUrl(value: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
+
+/** Colours end up in style attributes, so only plain hex values are accepted. */
+export function isHexColor(value: unknown): boolean {
+  return typeof value === 'string' && HEX_COLOR.test(value);
+}
+
+const UNITS = ['minutes', 'hours', 'days', 'weeks'];
+
+/** One reminder: { id, method, amount, unit, anchor? } and nothing else. */
+export function isNotification(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    Object.keys(v).every((k) =>
+      ['id', 'method', 'amount', 'unit', 'anchor'].includes(k),
+    ) &&
+    typeof v.id === 'string' &&
+    v.id.length >= 1 &&
+    v.id.length <= 64 &&
+    (v.method === 'email' || v.method === 'notification') &&
+    Number.isInteger(v.amount) &&
+    (v.amount as number) >= 0 &&
+    (v.amount as number) <= 40_320 &&
+    UNITS.includes(v.unit as string) &&
+    (v.anchor === undefined || v.anchor === 'start' || v.anchor === 'end')
+  );
+}
+
+/** Free-form meeting details, kept small. */
+export function isSmallObject(value: unknown): boolean {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    JSON.stringify(value).length <= 2_000
+  );
 }
 
 function decorator(
@@ -94,4 +156,28 @@ export const IsHttpUrl = decorator(
   'isHttpUrl',
   (p) => `${p} must be an http or https address`,
   isHttpUrl,
+);
+
+export const IsHexColorValue = decorator(
+  'isHexColorValue',
+  (p) => `${p} must be a hex color such as #039BE5`,
+  isHexColor,
+);
+
+export const IsNotificationList = decorator(
+  'isNotificationList',
+  (p) => `${p} must contain valid reminders`,
+  (value) => Array.isArray(value) && value.every(isNotification),
+);
+
+export const IsSmallObject = decorator(
+  'isSmallObject',
+  (p) => `${p} must be a small object`,
+  isSmallObject,
+);
+
+export const IsCalendarDate = decorator(
+  'isCalendarDate',
+  (p) => `${p} must be a real date between ${MIN_YEAR} and ${MAX_YEAR}`,
+  isCalendarDate,
 );
