@@ -130,3 +130,32 @@ WHERE jsonb_typeof(copy."guests") = 'object'
 UPDATE "User" u SET "email" = lower("email")
 WHERE "email" <> lower("email")
   AND NOT EXISTS (SELECT 1 FROM "User" o WHERE o."id" <> u."id" AND lower(o."email") = lower(u."email"));
+
+-- The same guest written in two ways keeps the newest answer.
+DELETE FROM "EventAttendee" a
+USING "EventAttendee" b
+WHERE a."eventId" = b."eventId"
+  AND a."id" <> b."id"
+  AND lower(a."email") = lower(b."email")
+  AND (a."updatedAt", a."id") < (b."updatedAt", b."id");
+UPDATE "EventAttendee" SET "email" = lower("email") WHERE "email" <> lower("email");
+UPDATE "Invitation" SET "email" = lower("email") WHERE "email" <> lower("email");
+
+-- Guests added while editing an event were only written to its "guests" column.
+-- Attendee rows are the one list now.
+INSERT INTO "EventAttendee" ("id", "eventId", "email", "updatedAt")
+SELECT DISTINCT ON (g."eventId", g."email") gen_random_uuid()::text, g."eventId", g."email", now()
+FROM (
+  SELECT e."id" AS "eventId",
+         lower(trim(CASE jsonb_typeof(item) WHEN 'string' THEN item #>> '{}' ELSE item ->> 'email' END)) AS "email",
+         lower(u."email") AS "ownerEmail"
+  FROM "Event" e
+  JOIN "Calendar" c ON c."id" = e."calendarId"
+  JOIN "User" u ON u."id" = c."ownerId"
+  CROSS JOIN LATERAL jsonb_array_elements(
+    CASE jsonb_typeof(e."guests") WHEN 'array' THEN e."guests" ELSE '[]'::jsonb END
+  ) AS item
+) g
+WHERE g."email" ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+  AND g."email" <> g."ownerEmail"
+ON CONFLICT ("eventId", "email") DO NOTHING;
