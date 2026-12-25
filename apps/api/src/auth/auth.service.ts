@@ -62,7 +62,9 @@ export class AuthService {
     // Only trust the email if Google says it's verified.
     // Otherwise we keep the user but never expose a real email we can't trust.
     const verifiedEmail =
-      payload.email && payload.email_verified === true ? payload.email : null;
+      payload.email && payload.email_verified === true
+        ? payload.email.toLowerCase()
+        : null;
 
     const user = await this.prisma.user.upsert({
       where: { googleSub },
@@ -139,6 +141,7 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.invitation.deleteMany({ where: { email: user.email } }),
       this.prisma.eventAttendee.deleteMany({ where: { email: user.email } }),
+      this.prisma.calendarShare.deleteMany({ where: { email: user.email } }),
       this.prisma.user.delete({ where: { id: userId } }),
     ]);
     this.logger.log('account deleted');

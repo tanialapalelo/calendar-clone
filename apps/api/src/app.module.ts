@@ -9,6 +9,8 @@ import { CalendarsModule } from './calendars/calendars.module';
 import { EventsModule } from './events/events.module';
 import { MailerModule } from './mailer/mailer.module';
 import { RemindersModule } from './reminders/reminders.module';
+import { BookingModule } from './booking/booking.module';
+import { SettingsModule } from './settings/settings.module';
 import { DemoModule } from './demo/demo.module';
 import { HealthModule } from './health/health.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
@@ -37,6 +39,8 @@ import { pinoHttpOptions } from './common/logging/pino-options';
     EventsModule,
     MailerModule,
     RemindersModule,
+    BookingModule,
+    SettingsModule,
     DemoModule,
     HealthModule,
   ],

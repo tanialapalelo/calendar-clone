@@ -152,7 +152,9 @@ describe('RemindersService', () => {
     const where = prisma.event.findMany.mock.calls[0][0].where;
     expect(where.calendar).toEqual({ owner: { isDemo: false } });
     // Not over yet (an end-anchored reminder fires while the event runs) ...
-    expect(where.endAt.gte).toEqual(now);
+    expect(where.OR[0]).toEqual({ recurrenceRule: null, endAt: { gte: now } });
+    // Nothing from the trash, and no finished task.
+    expect(where).toMatchObject({ deletedAt: null, completedAt: null });
     // ... and not further off than the look-ahead.
     expect(where.startAt.lte.getTime()).toBeGreaterThan(now.getTime());
   });

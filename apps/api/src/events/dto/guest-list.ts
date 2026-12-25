@@ -9,7 +9,7 @@ export const MAX_GUESTS = 20;
 const MAX_EMAIL_LENGTH = 254;
 const MAX_PERMISSIONS = 10;
 
-type GuestEntry = string | { email: string; permissions?: unknown };
+export type GuestEntry = string | { email: string; permissions?: unknown };
 
 function validEmail(value: unknown): value is string {
   return (

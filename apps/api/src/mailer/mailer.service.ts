@@ -116,49 +116,104 @@ export class MailerService {
       : { name: 'Calendar', email: from.trim() };
   }
 
-  async sendInvitation(
+  sendInvitation(
     ev: Partial<Event>,
     toEmail: string,
     token: string,
     ics?: string,
   ): Promise<boolean> {
-    const frontend = frontendUrl();
-    const rsvpUrl = `${frontend}/invitations/${encodeURIComponent(token)}`;
-    const icsUrl = `${frontend}/v1/invitations/${encodeURIComponent(token)}/ics`;
+    return this.sendToGuest('invited', ev, toEmail, token, ics);
+  }
+
+  /** Tells a guest that an event they were invited to changed. */
+  sendEventUpdate(
+    ev: Partial<Event>,
+    toEmail: string,
+    token: string,
+    ics?: string,
+  ): Promise<boolean> {
+    return this.sendToGuest('updated', ev, toEmail, token, ics);
+  }
+
+  /** Tells a guest that an event was called off, or that they were removed. */
+  sendCancellation(
+    ev: Partial<Event>,
+    toEmail: string,
+    ics?: string,
+  ): Promise<boolean> {
+    return this.sendToGuest('cancelled', ev, toEmail, null, ics);
+  }
+
+  /** Confirms a booking to the person who made it. */
+  sendBookingConfirmation(
+    ev: Partial<Event>,
+    toEmail: string,
+    token: string,
+    ics?: string,
+  ): Promise<boolean> {
+    return this.sendToGuest('booked', ev, toEmail, token, ics);
+  }
+
+  /** Tells the owner of a booking page that somebody booked a time. */
+  sendBookingNotice(
+    ev: Partial<Event>,
+    toEmail: string,
+    bookedBy: string,
+  ): Promise<boolean> {
     const title = oneLine(ev.title ?? 'Event');
-    // The invitation is the only place an invitee reads when and where it is.
-    const when =
-      ev.startAt && ev.endAt
-        ? formatEventWhen({
-            startAt: ev.startAt,
-            endAt: ev.endAt,
-            allDay: ev.allDay,
-            startDate: ev.startDate,
-            endDate: ev.endDate,
-            timeZone: ev.timeZone,
-          })
-        : null;
+    const who = oneLine(bookedBy);
+    const when = whenOf(ev);
+    const url = `${frontendUrl()}/`;
+    return this.deliver({
+      to: toEmail,
+      subject: `New booking: ${title}`,
+      text: `${who} booked ${title}\n\nWhen: ${when}\n\nOpen your calendar: ${url}`,
+      html:
+        `<p>${escapeHtml(who)} booked <strong>${escapeHtml(title)}</strong>.</p>` +
+        `<p>When: ${escapeHtml(when ?? '')}</p>` +
+        `<p><a href="${escapeHtml(url)}">Open your calendar</a></p>`,
+    });
+  }
+
+  private sendToGuest(
+    kind: keyof typeof GUEST_MAIL,
+    ev: Partial<Event>,
+    toEmail: string,
+    token: string | null,
+    ics?: string,
+  ): Promise<boolean> {
+    const frontend = frontendUrl();
+    const { subject, intro } = GUEST_MAIL[kind];
+    const title = oneLine(ev.title ?? 'Event');
+    // The email is the only place a guest without an account reads when and where.
+    const when = whenOf(ev);
     const where = ev.location ? oneLine(ev.location) : null;
+    const rsvpUrl =
+      token && `${frontend}/invitations/${encodeURIComponent(token)}`;
+    const icsUrl =
+      token && `${frontend}/v1/invitations/${encodeURIComponent(token)}/ics`;
 
     const text =
-      `You're invited to ${title}\n\n` +
+      `${intro[0]}${title}${intro[1]}\n\n` +
       (when ? `When: ${when}\n` : '') +
       (where ? `Where: ${where}\n` : '') +
-      (when || where ? '\n' : '') +
-      `Respond: ${rsvpUrl}\n\n` +
-      `Download calendar file: ${icsUrl}`;
+      (rsvpUrl
+        ? `\nRespond: ${rsvpUrl}\n\nDownload calendar file: ${icsUrl}`
+        : '');
 
     const html =
-      `<p>You're invited to <strong>${escapeHtml(title)}</strong>.</p>` +
+      `<p>${escapeHtml(intro[0])}<strong>${escapeHtml(title)}</strong>${escapeHtml(intro[1])}.</p>` +
       (when ? `<p>When: ${escapeHtml(when)}</p>` : '') +
       (where ? `<p>Where: ${escapeHtml(where)}</p>` : '') +
-      `<p><a href="${escapeHtml(rsvpUrl)}">Respond to this invitation</a></p>` +
-      `<p>If your mail client doesn't add the event automatically, ` +
-      `<a href="${escapeHtml(icsUrl)}">download the .ics file</a>.</p>`;
+      (rsvpUrl && icsUrl
+        ? `<p><a href="${escapeHtml(rsvpUrl)}">Respond to this invitation</a></p>` +
+          `<p>If your mail client doesn't add the event automatically, ` +
+          `<a href="${escapeHtml(icsUrl)}">download the .ics file</a>.</p>`
+        : '');
 
     return this.deliver({
       to: toEmail,
-      subject: `Invitation: ${title}`,
+      subject: `${subject}: ${title}`,
       html,
       text,
       ics,
@@ -211,6 +266,25 @@ export class MailerService {
       text,
     });
   }
+}
+
+const GUEST_MAIL = {
+  invited: { subject: 'Invitation', intro: ["You're invited to ", ''] },
+  updated: { subject: 'Updated', intro: ['', ' has changed'] },
+  cancelled: { subject: 'Cancelled', intro: ['', ' was cancelled'] },
+  booked: { subject: 'Booked', intro: ['You booked ', ''] },
+} as const;
+
+function whenOf(ev: Partial<Event>): string | null {
+  if (!ev.startAt || !ev.endAt) return null;
+  return formatEventWhen({
+    startAt: ev.startAt,
+    endAt: ev.endAt,
+    allDay: ev.allDay,
+    startDate: ev.startDate,
+    endDate: ev.endDate,
+    timeZone: ev.timeZone,
+  });
 }
 
 /** Collapses line breaks so user text cannot break out of a subject or a text line. */

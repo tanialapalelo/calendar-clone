@@ -49,7 +49,7 @@ upstream calclone_api {
 }
 
 # ── Access log without personal data ──────────────────────────────────────────
-# No query string (it can carry tokens), invitation tokens replaced, the last
+# No query string (it can carry tokens), invitation, feed and booking tokens replaced, the last
 # part of the visitor address blanked, no cookies, no user agent, no referrer.
 # (map values can only use NAMED regex captures, hence the calclone_ names.)
 map $remote_addr $calclone_ip {
@@ -60,6 +60,8 @@ map $remote_addr $calclone_ip {
 map $uri $calclone_path {
     ~^(?<calclone_p1>/invitations/)[^/]+(?<calclone_r1>.*)$           "${calclone_p1}:token$calclone_r1";
     ~^(?<calclone_p2>/v1/invitations/)[^/]+(?<calclone_r2>.*)$        "${calclone_p2}:token$calclone_r2";
+    ~^(?<calclone_p3>/v1/(?:feeds|booking)/)[^/]+(?<calclone_r3>.*)$   "${calclone_p3}:token$calclone_r3";
+    ~^(?<calclone_p4>/book/)[^/]+(?<calclone_r4>.*)$                  "${calclone_p4}:token$calclone_r4";
     default                                                          $uri;
 }
 log_format calclone '$time_iso8601 $calclone_ip "$request_method $calclone_path" '

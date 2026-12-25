@@ -26,8 +26,27 @@ export const EVENT_SELECT = {
   meetingData: true,
   createdAt: true,
   updatedAt: true,
+  kind: true,
+  completedAt: true,
+  icalUid: true,
+  sequence: true,
+  scheduleId: true,
   attendees: {
-    select: { email: true, name: true, rsvp: true, permissions: true },
+    select: {
+      email: true,
+      name: true,
+      rsvp: true,
+      permissions: true,
+      hidden: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  },
+  // Needed to decide who may see what; never sent to a client as it is.
+  calendar: {
+    select: {
+      ownerId: true,
+      owner: { select: { email: true, name: true, isDemo: true } },
+    },
   },
 } satisfies Prisma.EventSelect;
 
@@ -55,49 +74,16 @@ export const EXCEPTION_SELECT = {
   meetingProvider: true,
   meetingUrl: true,
   meetingData: true,
+  completedAt: true,
 } satisfies Prisma.EventRecurrenceExceptionSelect;
 
 export type ExceptionRow = Prisma.EventRecurrenceExceptionGetPayload<{
   select: typeof EXCEPTION_SELECT;
 }>;
 
-/** A materialized event occurrence returned by the API (master OR expanded instance). */
-export type EventInstance = {
-  id: string;
-  calendarId: string;
-  title: string;
-  description: string | null;
-  location: string | null;
-  allDay: boolean;
-  startAt: Date;
-  endAt: Date;
-  startDate: Date | null;
-  endDate: Date | null;
-  timeZone: string | null;
-  color: string | null;
-  guests: unknown;
-  notifications: unknown;
-  visibility: string | null;
-  busyStatus: string | null;
-  createdAt: Date;
-  updatedAt: Date;
-
-  recurrenceRule?: string | null;
-  recurrenceTimeZone?: string | null;
-
-  // meeting fields
-  meetingProvider?: string | null;
-  meetingUrl?: string | null;
-  meetingData?: unknown;
-
+/** A materialized event occurrence (a single event OR one occurrence of a series). */
+export type EventInstance = EventRow & {
   recurringEventId: string | null;
   originalStartAt: string | null; // ISO UTC
   isRecurringInstance: boolean;
-
-  attendees?: {
-    email: string;
-    name?: string | null;
-    rsvp: string;
-    permissions?: unknown;
-  }[];
 };

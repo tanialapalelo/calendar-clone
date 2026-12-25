@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsISO8601,
+  IsIn,
   IsOptional,
   IsString,
   Matches,
@@ -10,7 +11,16 @@ import {
   MinLength,
 } from 'class-validator';
 import { IsGuestList, MAX_GUESTS } from './guest-list';
-import { IsHttpUrl, IsRecurrenceRule, IsTimeZone } from './validators';
+import type { NotificationItem } from '../../reminders/due-reminders';
+import {
+  IsCalendarDate,
+  IsHexColorValue,
+  IsHttpUrl,
+  IsNotificationList,
+  IsRecurrenceRule,
+  IsSmallObject,
+  IsTimeZone,
+} from './validators';
 
 export class CreateEventDto {
   @IsString()
@@ -21,12 +31,12 @@ export class CreateEventDto {
   @IsOptional()
   @IsString()
   @MaxLength(8000)
-  description?: string;
+  description?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  location?: string;
+  location?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -40,9 +50,11 @@ export class CreateEventDto {
    * - will be normalized to midnight boundaries using timeZone/recurrenceTimeZone
    */
   @IsISO8601()
+  @IsCalendarDate()
   startAt!: string;
 
   @IsISO8601()
+  @IsCalendarDate()
   endAt!: string;
 
   /**
@@ -53,11 +65,13 @@ export class CreateEventDto {
   @IsOptional()
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsCalendarDate()
   startDate?: string;
 
   @IsOptional()
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsCalendarDate()
   endDate?: string;
 
   @IsOptional()
@@ -72,9 +86,8 @@ export class CreateEventDto {
   calendarId?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(32)
-  color?: string;
+  @IsHexColorValue()
+  color?: string | null;
 
   /**
    * Rule-only RRULE string (no "RRULE:" prefix), e.g.:
@@ -102,16 +115,15 @@ export class CreateEventDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(10)
-  notifications?: Record<string, unknown>[];
+  @IsNotificationList()
+  notifications?: NotificationItem[];
 
   @IsOptional()
-  @IsString()
-  @MaxLength(32)
+  @IsIn(['default', 'public', 'private'])
   visibility?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(32)
+  @IsIn(['busy', 'free'])
   busyStatus?: string;
 
   // Meeting-related (MVP: Jitsi)
@@ -131,10 +143,26 @@ export class CreateEventDto {
   meetingUrl?: string; // optional client-supplied URL (backend will accept but may generate)
 
   @IsOptional()
+  @IsSmallObject()
   meetingData?: Record<string, unknown>;
 
   // allow forcing regeneration of meeting URL (transient client-side flag)
   @IsOptional()
   @IsBoolean()
   regenerateMeeting?: boolean;
+
+  /** Tasks only: ticked off or not. */
+  @IsOptional()
+  @IsBoolean()
+  completed?: boolean;
+
+  /** False saves without emailing the guests. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  notifyGuests?: boolean;
+
+  /** Default 'event'. A task is personal: no guests, no meeting. */
+  @IsOptional()
+  @IsIn(['event', 'task'])
+  kind?: 'event' | 'task';
 }

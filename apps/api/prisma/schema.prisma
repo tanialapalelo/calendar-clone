@@ -3,72 +3,138 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
 model User {
-  id        String     @id @default(cuid())
-  email     String     @unique
-  googleSub String?    @unique
+  id        String                @id @default(cuid())
+  email     String                @unique
+  googleSub String?               @unique
   name      String?
   // Per-visit demo account: no real address, wiped nightly, never emailed.
-  isDemo    Boolean    @default(false)
+  isDemo    Boolean               @default(false)
+  // Display preferences, validated by SettingsDto. Null means every default.
+  settings  Json?
   calendars Calendar[]
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  schedules AppointmentSchedule[]
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
 
   @@index([isDemo, createdAt])
 }
 
 model Calendar {
-  id        String   @id @default(cuid())
+  id        String                @id @default(cuid())
   name      String
   color     String?
   ownerId   String
-  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner     User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  // Secret iCal address. Whoever has it can read the calendar, so it is only
+  // ever shown to the owner and can be reset.
+  feedToken String?               @unique
   events    Event[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  shares    CalendarShare[]
+  schedules AppointmentSchedule[]
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
+
+  @@index([ownerId])
+}
+
+// Access to a calendar for someone other than its owner. Keyed by address, so
+// a calendar can be shared before that person has signed in for the first time.
+model CalendarShare {
+  id         String    @id @default(cuid())
+  calendarId String
+  calendar   Calendar  @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  email      String // lower-case
+  role       String // freeBusy | reader | writer | manager
+  // Set when the person adds the calendar to their list. Until then it is only an
+  // offer, so nobody can push a calendar into a stranger\'s view.
+  acceptedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([calendarId, email])
+  @@index([email])
+}
+
+// A public booking page: weekly hours offered in slots of a fixed length.
+model AppointmentSchedule {
+  id           String   @id @default(cuid())
+  ownerId      String
+  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  calendarId   String
+  calendar     Calendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  slug         String   @unique // unguessable
+  title        String
+  description  String?
+  location     String?
+  durationMin  Int
+  bufferMin    Int      @default(0)
+  minNoticeMin Int      @default(240)
+  maxDaysAhead Int      @default(60)
+  timeZone     String
+  availability Json // { "1": [{ "start": "09:00", "end": "17:00" }], ... } (0 = Sunday)
+  active       Boolean  @default(true)
+  events       Event[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   @@index([ownerId])
 }
 
 model Event {
-  id          String   @id @default(cuid())
-  calendarId  String
-  calendar    Calendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  id         String   @id @default(cuid())
+  calendarId String
+  calendar   Calendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
 
   title       String
   description String?
   location    String?
 
   // google-like behavior
-  allDay      Boolean  @default(false)
+  allDay Boolean @default(false)
 
   // Timed events: stored as UTC instants
-  startAt     DateTime
-  endAt       DateTime
+  startAt DateTime
+  endAt   DateTime
 
   // All-day events: stored as DATEs (exclusive endDate)
   // NOTE: use DateTime with @db.Date in Postgres
-  startDate   DateTime? @db.Date
-  endDate     DateTime? @db.Date
+  startDate DateTime? @db.Date
+  endDate   DateTime? @db.Date
 
-  timeZone    String?  // tzid semantics (important for all-day & timed)
+  timeZone String? // tzid semantics (important for all-day & timed)
 
   color              String?
   recurrenceRule     String?
   recurrenceTimeZone String?
-  guests        Json?
-  notifications Json?
-  visibility    String?
-  busyStatus    String?
+  guests             Json?
+  notifications      Json?
+  visibility         String?
+  busyStatus         String?
 
   // meeting support (Jitsi MVP)
-  meetingProvider String?  // e.g. 'jitsi'
+  meetingProvider String? // e.g. 'jitsi'
   meetingUrl      String?
   meetingData     Json?
+
+  // 'event' or 'task'. completedAt only means something for a task.
+  kind        String    @default("event")
+  completedAt DateTime?
+
+  // In the trash since this moment; purged 30 days later.
+  deletedAt DateTime?
+
+  // UID of the .ics entry this was imported from, so importing twice is harmless.
+  icalUid  String?
+  // Raised on every change guests are told about (iCalendar SEQUENCE).
+  sequence Int     @default(0)
+
+  // Set on an event that was booked through a public booking page.
+  scheduleId String?
+  schedule   AppointmentSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
 
   // recurrence exceptions (per-occurrence overrides/cancellations)
   recurrenceExceptions EventRecurrenceException[]
@@ -76,76 +142,87 @@ model Event {
   invitations          Invitation[]
   reminderDeliveries   EventReminderDelivery[]
 
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@index([calendarId, startAt])
-  @@index([calendarId, startDate])
-}
-
-model EventAttendee {
-  id        String   @id @default(cuid())
-  eventId   String
-  email     String
-  name      String?
-  rsvp      String   @default("needsAction") // accepted|declined|tentative|needsAction
-  permissions Json?   // permissions/actions this attendee is allowed to perform (e.g. ["modify","seeGuests"])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  @@index([eventId])
+  @@index([calendarId, startAt])
+  @@index([calendarId, startDate])
+  @@index([calendarId, icalUid])
+  @@index([deletedAt])
+  @@index([scheduleId])
+}
+
+model EventAttendee {
+  id          String   @id @default(cuid())
+  eventId     String
+  email       String
+  name        String?
+  rsvp        String   @default("needsAction") // accepted|declined|tentative|needsAction
+  permissions Json? // permissions/actions this attendee is allowed to perform (e.g. ["modify","seeGuests"])
+  // The guest removed the event from their own calendar.
+  hidden      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
   @@unique([eventId, email])
+  @@index([eventId])
+  @@index([email])
 }
 
 model Invitation {
-  id           String   @id @default(cuid())
-  eventId      String
-  email        String
-  token        String   @unique
-  expiresAt    DateTime
-  sentAt       DateTime?
-  status       String   @default("sent") // sent, delivered, bounced
-  createdAt    DateTime @default(now())
+  id        String    @id @default(cuid())
+  eventId   String
+  email     String
+  token     String    @unique
+  expiresAt DateTime
+  sentAt    DateTime?
+  status    String    @default("sent") // sent, delivered, bounced
+  createdAt DateTime  @default(now())
 
-  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
   @@index([eventId])
 }
 
 model EventRecurrenceException {
-  id              String   @id @default(cuid())
-  eventId          String
-  event            Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  id      String @id @default(cuid())
+  eventId String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   // identifies which occurrence of the series this exception applies to
-  originalStartAt  DateTime
+  originalStartAt DateTime
 
   // if true -> this occurrence is removed from the series
-  cancelled        Boolean  @default(false)
+  cancelled Boolean @default(false)
 
   // optional overrides (null = no override)
-  title            String?
-  description      String?
-  location         String?
-  allDay           Boolean?
-  startAt          DateTime?
-  endAt            DateTime?
-  startDate        DateTime? @db.Date
-  endDate          DateTime? @db.Date
-  color            String?
-  timeZone         String?
-  guests           Json?
-  notifications    Json?
-  visibility       String?
-  busyStatus       String?
+  title         String?
+  description   String?
+  location      String?
+  allDay        Boolean?
+  startAt       DateTime?
+  endAt         DateTime?
+  startDate     DateTime? @db.Date
+  endDate       DateTime? @db.Date
+  color         String?
+  timeZone      String?
+  guests        Json?
+  notifications Json?
+  visibility    String?
+  busyStatus    String?
 
   // meeting override support
-  meetingProvider  String?
-  meetingUrl       String?
-  meetingData      Json?
+  meetingProvider String?
+  meetingUrl      String?
+  meetingData     Json?
 
-  updatedAt        DateTime  @updatedAt
-  createdAt        DateTime  @default(now())
+  // a single occurrence of a repeating task that was ticked off
+  completedAt DateTime?
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
 
   @@unique([eventId, originalStartAt])
   @@index([eventId, originalStartAt])
@@ -155,11 +232,13 @@ model EventReminderDelivery {
   id             String   @id @default(cuid())
   eventId        String
   notificationId String // NotificationItem.id from Event.notifications
+  // Which occurrence of a repeating event; the epoch for a single event.
+  occurrenceAt   DateTime @default(dbgenerated("'1970-01-01 00:00:00'::timestamp without time zone"))
   sentAt         DateTime @default(now())
 
-  event          Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  @@unique([eventId, notificationId])
+  @@unique([eventId, notificationId, occurrenceAt])
   @@index([eventId])
 }
 

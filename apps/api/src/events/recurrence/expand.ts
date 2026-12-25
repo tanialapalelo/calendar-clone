@@ -8,12 +8,7 @@ import {
   naiveFromDateColumn,
   toLocalNaiveInTz,
 } from './date-utils';
-import type { RRule } from 'rrule';
-import {
-  buildFloatingRule,
-  generateAfterExclusive,
-  isRuleOccurrence,
-} from './rule';
+import { isRuleOccurrence, occurrencesBetween } from './rule';
 import { applyExceptionToInstance } from './exceptions';
 import { exceptionKey, makeInstanceId } from './instance-id';
 
@@ -67,7 +62,7 @@ function withMovedOccurrences(
   generated: Occurrence[],
   ev: EventRow,
   exceptionMap: Map<string, ExceptionRow>,
-  rule: RRule,
+  masterStartNaive: Date,
   naiveOf: (utc: Date) => Date,
 ): Occurrence[] {
   const byTime = new Map<number, Occurrence>();
@@ -77,7 +72,7 @@ function withMovedOccurrences(
     const t = ex.originalStartAt.getTime();
     if (byTime.has(t)) continue;
     const naive = naiveOf(ex.originalStartAt);
-    if (isRuleOccurrence(rule, naive)) {
+    if (isRuleOccurrence(ev.recurrenceRule!, masterStartNaive, naive)) {
       byTime.set(t, { utc: ex.originalStartAt, naive });
     }
   }
@@ -164,7 +159,6 @@ export function expandRecurringMaster(
         ),
       );
 
-      const rule = buildFloatingRule(ruleOnly, masterStartNaive);
       // Start the walk early enough that a multi-day occurrence that began
       // before the window, but is still running in it, is not missed.
       const fromNaive = addDays(
@@ -180,8 +174,9 @@ export function expandRecurringMaster(
       // Optional debug logging for CI troubleshooting.
       if (DEBUG_RECURRENCE_ENABLED) {
         try {
-          const occNaivePreview = generateAfterExclusive({
-            rule,
+          const occNaivePreview = occurrencesBetween({
+            ruleOnly,
+            dtstartNaive: masterStartNaive,
             fromNaive,
             toNaive,
             max: MAX_OCCURRENCES,
@@ -200,8 +195,9 @@ export function expandRecurringMaster(
         }
       }
 
-      const occNaive = generateAfterExclusive({
-        rule,
+      const occNaive = occurrencesBetween({
+        ruleOnly,
+        dtstartNaive: masterStartNaive,
         fromNaive,
         toNaive,
         max: MAX_OCCURRENCES,
@@ -211,7 +207,7 @@ export function expandRecurringMaster(
         occNaive.map((naive) => ({ naive, utc: fromZonedTime(naive, tz) })),
         ev,
         exceptionMap,
-        rule,
+        masterStartNaive,
         (utc) => localMidnightNaiveFromUtcInstant(utc, tz),
       );
 
@@ -257,7 +253,6 @@ export function expandRecurringMaster(
     } else {
       // ── timed: iterate the rule in event-local time so weekdays don't drift in UTC
       const masterStartNaive = toLocalNaiveInTz(ev.startAt, tz);
-      const rule = buildFloatingRule(ruleOnly, masterStartNaive);
       // Start the walk one duration early so an occurrence that began before
       // the window, but is still running in it, is not missed.
       const fromNaive = toLocalNaiveInTz(
@@ -266,8 +261,9 @@ export function expandRecurringMaster(
       );
       const toNaive = toLocalNaiveInTz(to, tz);
 
-      const occNaive = generateAfterExclusive({
-        rule,
+      const occNaive = occurrencesBetween({
+        ruleOnly,
+        dtstartNaive: masterStartNaive,
         fromNaive,
         toNaive,
         max: MAX_OCCURRENCES,
@@ -276,7 +272,7 @@ export function expandRecurringMaster(
         occNaive.map((naive) => ({ naive, utc: fromZonedTime(naive, tz) })),
         ev,
         exceptionMap,
-        rule,
+        masterStartNaive,
         (utc) => toLocalNaiveInTz(utc, tz),
       );
 
