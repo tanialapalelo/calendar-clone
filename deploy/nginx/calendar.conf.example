@@ -87,10 +87,9 @@ server {
 
     ssl_certificate     /etc/ssl/cloudflare/madebytl.com.pem;
     ssl_certificate_key /etc/ssl/cloudflare/madebytl.com.key;
-    ssl_protocols       TLSv1.2 TLSv1.3;
-    ssl_session_cache   shared:calclone_ssl:10m;
-    ssl_session_timeout 1d;
-    ssl_session_tickets off;
+    # No ssl_protocols, ssl_ciphers or ssl_session_* here on purpose. Every site on
+    # this server shares port 443, and settings that differ per site can break the
+    # TLS sessions Cloudflare resumes (error 525). This site inherits the server's.
 
     include /etc/nginx/snippets/calendar-cloudflare-realip.conf;
 
