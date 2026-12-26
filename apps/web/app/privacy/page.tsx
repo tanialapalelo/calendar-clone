@@ -80,8 +80,8 @@ export default function PrivacyPage() {
           address from invitations and guest lists on other people&apos;s events.
         </li>
         <li>
-          Backups are kept for about 30 days, so deleted data can remain in an old backup until it
-          expires. Backups are encrypted in transit and stored privately.
+          Backups are kept for up to about six months, so deleted data can remain in an old backup
+          until it expires. Backups are encrypted and stored privately.
         </li>
         <li>You can export your events from the settings menu before deleting.</li>
       </ul>

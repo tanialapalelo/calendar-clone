@@ -2,7 +2,9 @@
 
 Goal: the database is dumped every night and stored in a **private** R2 bucket. The database holds the only copy of every user's calendar, so a backup that was never restored does not count: finish this runbook with the restore drill.
 
-Use a bucket and an API token created only for this project (do not reuse the ones from other sites), so one leaked token never reaches more than one project.
+If the server already has an encrypted backup job that covers the other projects, you can add this database to it instead of following steps 1 to 4: one `docker exec calendar-prod-db-1 pg_dump -U calendar -Fc calendar` line for the dump, plus `/etc/calendar/calendar.env` in its list of files. Its oldest copies must not outlive the six months the privacy page promises. The restore drill is still required.
+
+Otherwise, use a bucket and an API token created only for this project (do not reuse the ones from other sites), so one leaked token never reaches more than one project.
 
 ## What the script does
 
@@ -24,7 +26,7 @@ The dumps contain personal data (email addresses and calendar content). They are
   - Permission: **Object Read & Write**.
   - Scope it to **this one bucket** only.
   - Copy the **Access Key ID**, the **Secret Access Key** (shown once) and the S3 endpoint (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`) straight into your password manager.
-- [ ] **Retention**: bucket > **Settings** > **Object Lifecycle Rules** > **Add rule**: delete objects **30 days** after creation. The privacy page tells users backups are kept for about 30 days, so this rule is part of keeping that promise. The Object Read & Write token cannot manage lifecycle rules, and the script deletes nothing on purpose, so this is a dashboard step.
+- [ ] **Retention**: bucket > **Settings** > **Object Lifecycle Rules** > **Add rule**: delete objects **30 days** after creation. The privacy page tells users backups are kept for up to about six months, so never keep them longer than that without changing the page. The Object Read & Write token cannot manage lifecycle rules, and the script deletes nothing on purpose, so this is a dashboard step.
 
 ## 2. Install on the server
 
